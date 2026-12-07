@@ -1,3 +1,7 @@
+# CST463 question catalog: one named quiz per question type.
+# Export N variations into each quiz with --qti-variations N.
+# Add --qti-upload --course-id COURSE_ID --prod to import them into Canvas.
+# Each quiz contains all its variations; arrange random-selection groups in Canvas.
 # CST463 Matrix Addition Practice
 name: "Matrix Addition"
 practice: False
@@ -284,3 +288,102 @@ questions:
       spacing: 0
       _config:
         repeat: 1
+
+---
+
+name: "Convolution Output Size"
+practice: false
+questions:
+  1:
+    ConvolutionOutputSize:
+      class: cst463.cnn.output-size
+      operation: convolution
+      topic: ML_OPTIMIZATION
+      spacing: 0
+
+---
+
+name: "Transposed Convolution Output Size"
+practice: false
+questions:
+  1:
+    TransposedConvolutionOutputSize:
+      class: cst463.cnn.output-size
+      operation: transposed_convolution
+      topic: ML_OPTIMIZATION
+      spacing: 0
+
+---
+
+name: "Transposed Convolution Forward Pass"
+practice: false
+questions:
+  1:
+    TransposedConvolutionForwardPass:
+      class: cst463.cnn.transposed-forward-pass
+      topic: ML_OPTIMIZATION
+      spacing: 0
+
+---
+
+name: "Attention"
+practice: false
+questions:
+  1:
+    Attention:
+      class: cst463.attention.forward-pass
+      seq_len: 3
+      key_dimension: 2
+      value_dimension: 2
+      topic: ML_OPTIMIZATION
+      spacing: 0
+
+---
+
+name: "Self-Attention"
+practice: false
+questions:
+  1:
+    SelfAttention:
+      class: cst463.attention.self-attention
+      seq_len: 3
+      dimension: 2
+      target_position: 2
+      causal_mask: false
+      topic: ML_OPTIMIZATION
+      spacing: 0
+
+---
+
+name: "Transformer Block"
+practice: false
+questions:
+  1:
+    Transformer:
+      class: cst463.transformer.finish-block
+      full_block: true
+      topic: ML_OPTIMIZATION
+      spacing: 0
+
+---
+
+name: "Perplexity"
+practice: false
+questions:
+  1:
+    Perplexity:
+      class: cst463.language-model.perplexity
+      topic: ML_OPTIMIZATION
+      spacing: 0
+
+---
+
+name: "Q-Learning"
+practice: false
+questions:
+  1:
+    QLearning:
+      class: cst463.rl.q-learning
+      num_steps: 3
+      topic: ML_OPTIMIZATION
+      spacing: 0
