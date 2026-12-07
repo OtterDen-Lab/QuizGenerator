@@ -1,0 +1,25 @@
+name: "Attention, Transformers, and Reinforcement Learning"
+practice: false
+questions:
+  1:
+    _config:
+      preserve_order: true
+    Attention:
+      class: cst463.attention.forward-pass
+      spacing: PAGE
+    SelfAttention:
+      class: cst463.attention.self-attention
+      target_position: 2
+      causal_mask: false
+      spacing: PAGE
+    Transformer:
+      class: cst463.transformer.finish-block
+      full_block: true
+      spacing: PAGE
+    Perplexity:
+      class: cst463.language-model.perplexity
+      spacing: PAGE
+    QLearning:
+      class: cst463.rl.q-learning
+      num_steps: 3
+      spacing: PAGE

@@ -1476,7 +1476,7 @@ class Equation(Leaf):
 
     for letter in greek_letters:
       # Use word boundaries to avoid replacing parts of other commands
-      latex_str = re.sub(rf'\\{letter}\b', letter, latex_str)
+      latex_str = re.sub(rf'\\{letter}(?![A-Za-z])', letter, latex_str)
 
     # Convert LaTeX operators to Typst syntax
     latex_str = latex_str.replace(r'\nabla', 'nabla')
@@ -1499,6 +1499,9 @@ class Equation(Leaf):
     latex_str = latex_str.replace(r'\min', ' min')
     latex_str = latex_str.replace(r'\sqrt', ' sqrt')
     latex_str = latex_str.replace(r'\approx', ' approx ')
+    latex_str = latex_str.replace(r'\ell', 'ell')
+    latex_str = latex_str.replace(r'\leftarrow', ' arrow.l ')
+    latex_str = re.sub(r'\\mathrm\{([^}]*)\}', r'"\1"', latex_str)
     # Convert \text{...} to "..." for Typst
     latex_str = re.sub(r'\\text\{([^}]*)\}', r'"\1"', latex_str)
     # Convert \frac{a}{b} to frac(a, b) for Typst

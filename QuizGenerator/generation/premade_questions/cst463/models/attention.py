@@ -11,7 +11,7 @@ from .matrices import MatrixQuestion
 log = logging.getLogger(__name__)
 
 
-@QuestionRegistry.register("cst463.attention.forward-pass")
+@QuestionRegistry.register("cst463.attention.legacy-forward-pass")
 class AttentionForwardPass(MatrixQuestion, TableQuestionMixin):
   
   @staticmethod
