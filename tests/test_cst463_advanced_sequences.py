@@ -49,6 +49,20 @@ def test_q_updates_use_current_table_and_terminal_has_no_bootstrap():
   assert ctx.traces[-1]["target"] == ctx.traces[-1]["reward"]
 
 
+@pytest.mark.parametrize("steps", [1, 3, 6])
+def test_q_feedback_retains_all_steps_within_canvas_size_budget(steps):
+  # Upload probes succeeded below 4 KB and failed around 7 KB. Keep margin
+  # below the suspected cutoff without truncating any calculation stages.
+  for seed in range(20):
+    instance = QLearningWalkthrough("Q-learning", 1, num_steps=steps).instantiate(rng_seed=seed)
+    html = instance.explanation.render("html")
+    assert len(html.encode("utf-8")) < 3800
+    for label in ("1. Old Q", "2. ", "3. Target", "4. Surprise", "5. Adjustment", "6. New Q"):
+      assert html.count(label) == steps
+    assert html.count("Updated table:") == steps
+    assert "Terminal: future value = 0" in html
+
+
 def test_transformer_uses_population_variance_and_post_norm():
   ctx = TransformerFinishBlock._build_context(rng_seed=8)
   r = ctx.x + ctx.a

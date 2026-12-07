@@ -71,16 +71,33 @@ def answer_table(body, groups):
   return answers
 
 
+def matrix_answer(body, label, values):
+  """Match the matrix-multiplication questions: one input per matrix cell."""
+  values = np.atleast_2d(values)
+  grid = [[ca.AnswerTypes.Float(float(value), label="") for value in row] for row in values]
+  body.add_element(ca.OnlyHtml([
+    ca.Paragraph([ca.Equation(label, inline=True), " ="]),
+    ca.Table(data=grid, padding=True),
+  ]))
+  body.add_element(ca.OnlyLatex([
+    PrintResponseBox(label, values.size),
+  ]))
+  return [answer for row in grid for answer in row]
+
+
 class NumericalExercise(Question):
   def __init__(self, *args, **kwargs):
     kwargs.setdefault("topic", Question.Topic.ML_OPTIMIZATION)
     super().__init__(*args, **kwargs)
 
   @staticmethod
-  def precision(body):
+  def precision(body, *, vectors=True):
     body.add_element(ca.OnlyHtml([ca.Paragraph([
       "Keep full precision in intermediate calculations. Round submitted answers "
-      "to four decimal places. Enter each vector in one field, in component order.",
+      "to four decimal places. " + (
+        "Enter each vector in one field, in component order." if vectors else
+        "Fill each matrix cell with one number."
+      ),
     ])]))
 
 
@@ -431,28 +448,53 @@ class QLearningWalkthrough(NumericalExercise):
 
   @classmethod
   def _build_explanation(cls, ctx):
-    section = ca.Section([ca.Equation(
-      r"Q(s,a) \leftarrow Q(s,a) + \alpha\left(r + \gamma\max_{a'}Q(s',a')-Q(s,a)\right)"
-    )])
+    section = ca.Section([ca.Paragraph([
+      "For each move: read its old Q-value; find and discount the best next-state "
+      "value; add the reward to get the target; subtract the old estimate to get "
+      "the surprise; multiply by α; add that adjustment to the old estimate. "
+      "Use earlier updates immediately. Only the selected entry changes. "
+      "Below, each state’s pair is (Q(left), Q(right)).",
+    ])])
+    table = {state: list(values) for state, values in ctx.initial.items()}
     for i, t in enumerate(ctx.traces, 1):
+      action = ("left", "right")[t["action"]]
+      future = ctx.discount * t["best"]
+      surprise = t["target"] - t["old"]
+      adjustment = ctx.eta * surprise
       section.add_element(ca.Paragraph([
-        f"Step {i}: update ({t['state']}, {('left', 'right')[t['action']]}). "
-        + ("The episode ends, so the future-value contribution is zero."
-           if t["next_state"] is None else
-           f"The next state's current action values are {', '.join(fmt(v) for v in t['next_values'])}; "
-           f"use their maximum, {fmt(t['best'])}, regardless of which action was observed next."),
+        ca.Text(f"Step {i}: {t['state']}, {action}", emphasis=True),
+        f"; reward {t['reward']}; "
+        + ("terminal." if t["next_state"] is None else f"next state {t['next_state']}."),
       ]))
-      section.add_element(ca.Equation(
-        f"\\mathrm{{target}} = {t['reward']} + ({fmt(ctx.discount)})({fmt(t['best'])}) = {fmt(t['target'])}"
-      ))
-      section.add_element(ca.Equation(
-        f"Q_{{new}} = {fmt(t['old'])} + ({fmt(ctx.eta)})"
-        f"({fmt(t['target'])} - ({fmt(t['old'])})) = {fmt(t['updated'])}"
-      ))
       section.add_element(ca.Paragraph([
-        "The difference between target and old estimate is the prediction error. "
-        "The learning rate moves the estimate partway toward the target; all other entries stay fixed.",
+        f"1. Old Q({t['state']}, {action}) = {fmt(t['old'])}.",
       ]))
+      if t["next_state"] is None:
+        section.add_element(ca.Paragraph([
+          "2. Terminal: future value = 0. The terminal reward still counts.",
+        ]))
+      else:
+        section.add_element(ca.Paragraph([
+          f"2. At {t['next_state']}, best = max({fmt(t['next_values'][0])}, "
+          f"{fmt(t['next_values'][1])}) = {fmt(t['best'])}; "
+          f"discounted = {fmt(ctx.discount)} × ({fmt(t['best'])}) = {fmt(future)}.",
+        ]))
+      section.add_element(ca.Paragraph([
+        f"3. Target = reward + discounted value = {t['reward']} + ({fmt(future)}) = {fmt(t['target'])}.",
+      ]))
+      section.add_element(ca.Paragraph([
+        f"4. Surprise = target − old = {fmt(t['target'])} − ({fmt(t['old'])}) = {fmt(surprise)}.",
+      ]))
+      section.add_element(ca.Paragraph([
+        f"5. Adjustment = α × surprise = {fmt(ctx.eta)} × ({fmt(surprise)}) = {fmt(adjustment)}.",
+      ]))
+      section.add_element(ca.Paragraph([
+        f"6. New Q = old + adjustment = {fmt(t['old'])} + ({fmt(adjustment)}) = {fmt(t['updated'])}.",
+      ]))
+      table[t["state"]][t["action"]] = t["updated"]
+      snapshot = "; ".join(f"{state}: ({fmt(values[0])}, {fmt(values[1])})"
+                           for state, values in table.items())
+      section.add_element(ca.Paragraph(["Updated table: " + snapshot + "."]))
     return section, []
 
 
@@ -499,36 +541,20 @@ class SelfAttentionForwardPass(NumericalExercise):
       f"weights and output at position(s) {positions}. "
       + ("Use a causal mask: each position can attend to itself and earlier positions. "
          if ctx.masked else "Use unmasked scaled dot-product self-attention. ")
-      + "Use q, k, and v for the query, key, and value at each position, and x′ "
-      "for its new context-aware vector. Each qᵢ, kᵢ, or vᵢ is an entire row "
-      "vector from Q, K, or V, respectively—not a single component.",
+      + "Fill in the matrices below. Rows correspond to token positions; "
+      "x′ is the new context-aware vector at the requested position.",
     ])])
     names = ("X", "W_Q", "W_K", "W_V")
     body.add_element(ca.Table(headers=[ca.Equation(n, inline=True) for n in names],
                               data=[[mat(ctx[n]) for n in names]]))
-    cls.precision(body)
+    cls.precision(body, vectors=False)
     answers = []
-    projections = []
-    for name, description in (("Q", "Queries"), ("K", "Keys"), ("V", "Values")):
-      group = ca.Section([ca.Paragraph([description])])
-      group.add_element(ca.OnlyHtml([ca.MathExpression([
-        name + " = ",
-        ca.Matrix([[f"{name.lower()}_{{{i + 1}}}"] for i in range(len(ctx.X))], bracket_type="b"),
-      ])]))
-      answers.extend(answer_table(group, [(f"{name.lower()}_{{{i + 1}}}", ctx[name][i])
-                                           for i in range(len(ctx.X))]))
-      projections.append(group)
-    body.add_element(ca.OnlyHtml(projections))
-    body.add_element(ca.OnlyLatex([
-      ca.SideBySide(projections[0], projections[1]),
-      projections[2],
-    ]))
+    for name in ("Q", "K", "V"):
+      answers.extend(matrix_answer(body, name, ctx[name]))
     for i in ctx.positions:
       body.add_element(ca.Paragraph([f"Attention at position {i + 1}"]))
-      answers.extend(answer_table(body, [
-        (f"\\text{{Weights at position {i + 1}}}", ctx.weights[i]),
-        (f"x'_{{{i + 1}}}", ctx.output[i]),
-      ]))
+      answers.extend(matrix_answer(body, r"\text{Attention weights}", ctx.weights[i]))
+      answers.extend(matrix_answer(body, f"x'_{{{i + 1}}}", ctx.output[i]))
     return body, answers
 
   @classmethod

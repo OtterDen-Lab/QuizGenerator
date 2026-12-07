@@ -13,7 +13,8 @@ The test YAML gives each question a page of workspace. Canvas uses one compact
 vector answer field per vector; remove trailing decimal zeros after rounding.
 PDFs show a roomy labeled response box for each vector, rather than individual
 component boxes. Scalar answers receive smaller response boxes.
-Self-attention separates queries, keys, values, and requested output positions.
+Self-attention instead uses matrix-shaped Canvas input grids for Q, K, V and
+single-row grids for the requested attention weights and output vectors.
 
 | Registry name | Configuration (defaults) |
 |---|---|
@@ -37,7 +38,34 @@ Q-learning uses α for learning rate and γ for discount, matching lecture 22.
 Its initial Q-table and observed transitions appear side by side in PDF output.
 Updates are immediate and ordered; the last transition is
 terminal. Learning rates are 0.25 or 0.5; discounts are 0.5 or 0.9.
+Q-learning feedback shares the explanation of the six update stages once,
+then shows every numeric substitution and updated table as compact text.
+This avoids repeated styled tables and keeps feedback below a 3,800-byte
+test budget for the supported step counts. Upload probes indicated a size
+issue: feedback below 4 KB succeeded while approximately 7 KB failed, even
+as plain text; the exact Canvas cutoff has not been established.
 
 The earlier matrix-based attention exercise remains available as
 `cst463.attention.legacy-forward-pass`; the original registry name now selects
 the single-query exercise aligned with lecture 18.
+
+## Diagnosing Canvas feedback errors
+
+Inspect feedback variants locally without network requests:
+
+```sh
+uv run python scripts/diagnose_qlearning_upload.py
+```
+
+To upload the probes, run:
+
+```sh
+uv run python scripts/diagnose_qlearning_upload.py --course-id 33852 --prod --seed 123
+```
+
+This creates one unpublished practice quiz and tries eight feedback variants
+against identical question bodies and answers. Each request is attempted once;
+failures print the HTTP status and an excerpt of the response. Successful
+probes remain in that diagnostic quiz for inspection. The variants isolate
+empty/short feedback, size, plain text, tables, and math markup. No existing
+questions are edited or removed.

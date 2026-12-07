@@ -1,0 +1,9 @@
+# Isolate Q-learning uploads while reviewing its body and feedback.
+name: "Q-learning"
+practice: false
+questions:
+  1:
+    QLearning:
+      class: cst463.rl.q-learning
+      num_steps: 3
+      spacing: PAGE
