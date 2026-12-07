@@ -1369,6 +1369,13 @@ class Equation(Leaf):
     super().__init__("[equation]")
     self.latex = latex
     self.inline = inline
+
+  def math_content_latex(self):
+    """Raw content for composition inside a MathExpression."""
+    return self.latex
+
+  def math_content_typst(self):
+    return self._latex_to_typst(self.latex)
   
   def render_markdown(self, **kwargs):
     if self.inline:
@@ -1421,6 +1428,7 @@ class Equation(Leaf):
     """
 
     latex_str = Equation._strip_math_wrappers(latex_str)
+    latex_str = Equation._latex_fractions_to_typst(latex_str)
 
     latex_str = Equation._latex_wrapped_matrix_to_typst(latex_str, r"\left[", r"\right]", "[")
     latex_str = Equation._latex_wrapped_matrix_to_typst(latex_str, r"\left(", r"\right)", "(")
@@ -1524,6 +1532,39 @@ class Equation(Leaf):
     latex_str = re.sub(r'\\\|', '||', latex_str)
 
     return latex_str
+
+  @staticmethod
+  def _latex_fractions_to_typst(source):
+    """Convert fractions with balanced groups, including nested expressions."""
+    def group(start):
+      while start < len(source) and source[start].isspace():
+        start += 1
+      if start >= len(source) or source[start] != "{":
+        return None
+      depth = 1
+      end = start + 1
+      while end < len(source) and depth:
+        if source[end] == "{":
+          depth += 1
+        elif source[end] == "}":
+          depth -= 1
+        end += 1
+      return (source[start + 1:end - 1], end) if depth == 0 else None
+
+    result, cursor = [], 0
+    while cursor < len(source):
+      if source.startswith(r"\frac", cursor):
+        numerator = group(cursor + 5)
+        denominator = group(numerator[1]) if numerator else None
+        if denominator:
+          top = Equation._latex_fractions_to_typst(numerator[0])
+          bottom = Equation._latex_fractions_to_typst(denominator[0])
+          result.append(f"frac({top}, {bottom})")
+          cursor = denominator[1]
+          continue
+      result.append(source[cursor])
+      cursor += 1
+    return "".join(result)
 
   @staticmethod
   def _strip_math_wrappers(latex_str: str) -> str:

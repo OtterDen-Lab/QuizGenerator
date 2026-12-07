@@ -27,18 +27,47 @@ def softmax(scores):
   return e / e.sum(axis=-1, keepdims=True)
 
 
+class PrintResponseBox(ca.Leaf):
+  """A full-width writing box that fits its surrounding print column."""
+
+  def __init__(self, label, components):
+    super().__init__(label)
+    self.label = ca.Equation(label, inline=True)
+    self.components = components
+
+  def render_typst(self, **kwargs):
+    height = "1.4cm" if self.components > 1 else "1.1cm"
+    return (
+      f"#block(width: 100%, height: {height}, stroke: 0.5pt, inset: 7pt)["
+      f"{self.label.render('typst', **kwargs)} = ]"
+    )
+
+  def render_latex(self, **kwargs):
+    return (
+      r"\noindent\fbox{\parbox{0.93\linewidth}{"
+      + self.label.render("latex", **kwargs) + r" = \vspace{1cm}}}\par\medskip"
+    )
+
+  def render_html(self, **kwargs):
+    return ""
+
+  def render_markdown(self, **kwargs):
+    return ""
+
+
 def answer_table(body, groups):
-  answers, rows = [], []
+  """One Canvas input and one roomy print response box per vector."""
+  answers, rows, print_prompts = [], [], []
   for label, values in groups:
     values = np.atleast_1d(values)
-    row = [ca.Equation(label, inline=True)]
-    for value in values:
-      answer = ca.AnswerTypes.Float(float(value), label="")
-      answers.append(answer)
-      row.append(answer)
-    rows.append(row)
-  width = max(len(row) for row in rows)
-  body.add_element(ca.Table(data=[row + [""] * (width - len(row)) for row in rows]))
+    answer = (ca.AnswerTypes.CompactVector([float(v) for v in values], label="")
+              if len(values) > 1 else ca.AnswerTypes.Float(float(values[0]), label=""))
+    answers.append(answer)
+    label_element = ca.Equation(label, inline=True)
+    rows.append([label_element, answer])
+    print_prompts.append(PrintResponseBox(label, len(values)))
+  body.add_element(ca.OnlyHtml([ca.Table(data=rows)]))
+  body.add_element(ca.OnlyLatex(print_prompts))
   return answers
 
 
@@ -51,35 +80,60 @@ class NumericalExercise(Question):
   def precision(body):
     body.add_element(ca.OnlyHtml([ca.Paragraph([
       "Keep full precision in intermediate calculations. Round submitted answers "
-      "to four decimal places. Vector entries are listed from left to right.",
+      "to four decimal places. Enter each vector in one field, in component order.",
     ])]))
 
 
-def attention_solution(section, q, keys, values, weights, output, allowed):
+def attention_solution(section, q, keys, values, weights, output, allowed, position=None):
   scores = keys @ q / np.sqrt(len(q))
   section.add_element(ca.Paragraph([
-    "Compare the query with each key using a scaled dot product. Only allowed "
-    "positions participate in softmax; masked positions have weight zero.",
+    "1. Scores: multiply the query row by the transposed key matrix and scale "
+    "by the square root of the key dimension. Each resulting entry matches one key.",
   ]))
-  for j in allowed:
-    terms = " + ".join(f"({fmt(a)})({fmt(b)})" for a, b in zip(q, keys[j]))
-    section.add_element(ca.Equation(
-      f"s_{{{j + 1}}} = ({terms}) / \\sqrt{{{len(q)}}} = {fmt(scores[j])}"
-    ))
+  if len(allowed) != len(keys):
+    section.add_element(ca.Paragraph([
+      "Keep only keys at allowed positions " + ", ".join(str(j + 1) for j in allowed)
+      + "; future positions are masked before softmax and receive weight zero.",
+    ]))
+  section.add_element(ca.MathExpression([
+    ca.Equation(f"\\text{{scores}} = \\frac{{1}}{{\\sqrt{{{len(q)}}}}}", inline=True),
+    ca.Matrix([q], bracket_type="b"), r" \cdot ",
+    ca.Matrix(keys[allowed].T, bracket_type="b"), " = ",
+    ca.Matrix([np.round(scores[allowed], 4)], bracket_type="b"),
+  ]))
+  j = allowed[0]
+  terms = " + ".join(f"({fmt(a)})({fmt(b)})" for a, b in zip(q, keys[j]))
+  section.add_element(ca.Paragraph([f"For example, the score for source position {j + 1} is:"]))
+  section.add_element(ca.Equation(
+    f"\\text{{score}}_{{{j + 1}}} = \\frac{{{terms}}}{{\\sqrt{{{len(q)}}}}} = {fmt(scores[j])}"
+  ))
   denom = " + ".join(f"e^{{{fmt(scores[j])}}}" for j in allowed)
-  for j in range(len(keys)):
-    if j in allowed:
-      section.add_element(ca.Equation(
-        f"\\alpha_{{{j + 1}}} = e^{{{fmt(scores[j])}}} / ({denom}) = {fmt(weights[j])}"
-      ))
-    else:
-      section.add_element(ca.Paragraph([f"Position {j + 1} is masked: its weight is 0."]))
   section.add_element(ca.Paragraph([
-    "The weights sum to one. Blend the values using those weights, component by component:",
+    "2. Weights: softmax exponentiates the allowed scores and divides by their "
+    "total, so the weights add up to one. For the same source position:",
   ]))
-  for k in range(values.shape[1]):
-    terms = " + ".join(f"({fmt(weights[j])})({fmt(values[j, k])})" for j in allowed)
-    section.add_element(ca.Equation(f"c_{{{k + 1}}} = {terms} = {fmt(output[k])}"))
+  section.add_element(ca.Equation(
+    f"\\alpha_{{{j + 1}}} = \\frac{{e^{{{fmt(scores[j])}}}}}{{{denom}}} = {fmt(weights[j])}"
+  ))
+  section.add_element(ca.MathExpression([
+    ca.Equation(r"\alpha =", inline=True),
+    ca.Matrix([np.round(weights, 4)], bracket_type="b"),
+  ]))
+  section.add_element(ca.Paragraph([
+    "3. Context: multiply the weight row by V. This blends whole value vectors; "
+    "the keys determined the weights, while the values supply the output.",
+  ]))
+  label = "c" if position is None else f"x'_{{{position}}}"
+  section.add_element(ca.MathExpression([
+    ca.Equation(label + r" = \alpha V =", inline=True),
+    ca.Matrix([np.round(weights, 4)], bracket_type="b"), r" \cdot ",
+    ca.Matrix(values, bracket_type="b"), " = ",
+    ca.Matrix([np.round(output, 4)], bracket_type="b"),
+  ]))
+  terms = " + ".join(f"({fmt(weights[j])})({fmt(values[j, 0])})" for j in allowed)
+  component = "c_1" if position is None else f"x'_{{{position},1}}"
+  section.add_element(ca.Paragraph(["For example, the first output component uses the first column of V:"]))
+  section.add_element(ca.Equation(f"{component} = {terms} = {fmt(output[0])}"))
   section.add_element(ca.Paragraph([
     "Intermediate decimals shown here are abbreviated; results use full precision.",
   ]))
@@ -111,13 +165,13 @@ class AttentionForwardPass(NumericalExercise):
   @classmethod
   def _build_body(cls, ctx):
     body = ca.Section([ca.Paragraph([
-      "Compute the scaled dot-product scores s, attention weights α, and context "
-      "vector c. Rows of K and V correspond to source positions. Enter each vector's components from left to right.",
+      "Compute the scaled dot-product scores, attention weights α, and context "
+      "vector c. Rows of K and V are the key and value vectors for each source position.",
     ])])
     body.add_element(ca.Table(headers=["Query q", "Keys K", "Values V"],
                               data=[[mat(ctx.q), mat(ctx.K), mat(ctx.V)]]))
     cls.precision(body)
-    return body, answer_table(body, [("s", ctx.scores), (r"\alpha", ctx.weights), ("c", ctx.output)])
+    return body, answer_table(body, [(r"\text{scores}", ctx.scores), (r"\alpha", ctx.weights), ("c", ctx.output)])
 
   @classmethod
   def _build_explanation(cls, ctx):
@@ -164,20 +218,25 @@ class TransformerFinishBlock(NumericalExercise):
       "Attention has already produced vector a for one token. Finish this "
       "post-normalization transformer block. Use population variance (divide by "
       "the vector dimension), ε = 0.00001, and elementwise normalization scale "
-      "γ = 1 and shift β = 0. Vectors shown in the table are column vectors.",
+      "γ = 1 and shift β = 0. Vectors shown in the table are column vectors. "
+      "Call the result of the first add-and-norm u, and the final token vector x′.",
     ])])
     body.add_element(ca.Equation(r"u = \mathrm{LayerNorm}(x+a)"))
     names = [("x", ctx.x), ("a", ctx.a)]
     groups = [("x+a", ctx.residual), ("u", ctx.u)]
     if ctx.full_block:
-      body.add_element(ca.Equation(r"z = \mathrm{LayerNorm}(u + W_2\mathrm{ReLU}(W_1u+b_1)+b_2)"))
+      body.add_element(ca.Equation(r"x' = \mathrm{LayerNorm}(u + W_2\mathrm{ReLU}(W_1u+b_1)+b_2)"))
       names += [("W_1", ctx.W1), ("b_1", ctx.b1), ("W_2", ctx.W2), ("b_2", ctx.b2)]
       groups += [("W_1u+b_1", ctx.pre), (r"\mathrm{ReLU}(W_1u+b_1)", ctx.relu),
-                 (r"\mathrm{FFN}(u)", ctx.ffn), (r"u+\mathrm{FFN}(u)", ctx.second), ("z", ctx.z)]
-    body.add_element(ca.Table(headers=["Quantity", "Value"], data=[
-      [ca.Equation(n, inline=True), mat(v.reshape(-1, 1) if v.ndim == 1 else v)] for n, v in names
-    ]))
-    body.add_element(ca.Paragraph(["Fill each row with the components of the indicated vector, in order."]))
+                 (r"\mathrm{FFN}(u)", ctx.ffn), (r"u+\mathrm{FFN}(u)", ctx.second), ("x'", ctx.z)]
+    # Two horizontal groups keep the matrices readable without six tall rows.
+    for group in (names[:2], names[2:]):
+      if group:
+        body.add_element(ca.Table(
+          headers=[ca.Equation(n, inline=True) for n, _ in group],
+          data=[[mat(v.reshape(-1, 1) if v.ndim == 1 else v) for _, v in group]],
+        ))
+    body.add_element(ca.Paragraph(["Give the following intermediate vectors and the normalized result:"]))
     cls.precision(body)
     return body, answer_table(body, groups)
 
@@ -190,7 +249,7 @@ class TransformerFinishBlock(NumericalExercise):
     section.add_element(ca.MathExpression(["x+a = ", ca.Matrix(ctx.x + ctx.a, bracket_type="b")]))
     stages = [("u", ctx.residual, ctx.u)]
     if ctx.full_block:
-      stages.append(("z", ctx.second, ctx.z))
+      stages.append(("x'", ctx.second, ctx.z))
     for index, (label, source, output) in enumerate(stages):
       if index:
         section.add_element(ca.Paragraph([
@@ -205,29 +264,35 @@ class TransformerFinishBlock(NumericalExercise):
           " = ", ca.Matrix(np.round(ctx.pre, 4), bracket_type="b"),
         ]))
         section.add_element(ca.MathExpression([
+          ca.Equation(r"\mathrm{ReLU}(W_1u+b_1) =", inline=True),
+          ca.Matrix(np.round(ctx.relu, 4), bracket_type="b"),
+        ]))
+        section.add_element(ca.MathExpression([
           ca.Equation(r"\mathrm{FFN}(u) =", inline=True), ca.Matrix(ctx.W2, bracket_type="b"),
           r" \cdot ", ca.Matrix(np.round(ctx.relu, 4), bracket_type="b"),
           " + ", ca.Matrix(ctx.b2, bracket_type="b"),
           " = ", ca.Matrix(np.round(ctx.ffn, 4), bracket_type="b"),
         ]))
-        for symbol, value in [("W_1u+b_1", ctx.pre), (r"\mathrm{ReLU}(W_1u+b_1)", ctx.relu),
-                              (r"\mathrm{FFN}(u)", ctx.ffn), (r"u+\mathrm{FFN}(u)", ctx.second)]:
-          section.add_element(ca.MathExpression([
-            ca.Equation(symbol + " =", inline=True), ca.Matrix(np.round(value, 4), bracket_type="b"),
-          ]))
+        section.add_element(ca.MathExpression([
+          ca.Equation(r"u+\mathrm{FFN}(u) =", inline=True),
+          ca.Matrix(np.round(ctx.second, 4), bracket_type="b"),
+        ]))
+      section.add_element(ca.Paragraph([
+        "Layer normalization uses the mean μ and variance σ² of this token's "
+        "own components. It does not use statistics from other tokens:",
+      ]))
       terms = " + ".join(f"({fmt(v)})" for v in source)
-      section.add_element(ca.Equation(f"\\mu = ({terms}) / {len(source)} = {fmt(source.mean())}"))
+      section.add_element(ca.Equation(f"\\mu = \\frac{{{terms}}}{{{len(source)}}} = {fmt(source.mean())}"))
       squares = " + ".join(f"({fmt(v)}-({fmt(source.mean())}))^2" for v in source)
-      section.add_element(ca.Equation(f"\\sigma^2 = ({squares}) / {len(source)} = {fmt(source.var())}"))
+      section.add_element(ca.Equation(f"\\sigma^2 = \\frac{{{squares}}}{{{len(source)}}} = {fmt(source.var())}"))
       section.add_element(ca.Paragraph([
         "Subtract this mean from each component and divide by the square root "
-        "of variance plus ε. The scale and shift are 1 and 0:",
+        "of variance plus ε. The scale and shift are 1 and 0. For the first component:",
       ]))
-      for k, value in enumerate(source, 1):
-        section.add_element(ca.Equation(
-          f"{label}_{{{k}}} = ({fmt(value)} - ({fmt(source.mean())})) / "
-          f"\\sqrt{{{fmt(source.var())} + 0.00001}} = {fmt(output[k - 1])}"
-        ))
+      section.add_element(ca.Equation(
+        f"{label}_1 = \\frac{{{fmt(source[0])} - ({fmt(source.mean())})}}"
+        f"{{\\sqrt{{{fmt(source.var())} + 0.00001}}}} = {fmt(output[0])}"
+      ))
       section.add_element(ca.MathExpression([label + " = ", ca.Matrix(np.round(output, 4), bracket_type="b")]))
     section.add_element(ca.Paragraph(["Shown decimals are abbreviated; intermediate computations retain full precision."]))
     return section, []
@@ -272,8 +337,8 @@ class LanguageModelPerplexity(NumericalExercise):
       [i + 1, *[fmt(v) for v in row], tokens[t]] for i, (row, t) in enumerate(zip(ctx.probabilities, ctx.targets))
     ]))
     cls.precision(body)
-    return body, answer_table(body, [(f"\\ell_{{{i + 1}}}", v) for i, v in enumerate(ctx.losses)] +
-                              [("L", ctx.loss), (r"\mathrm{PPL}", ctx.perplexity)])
+    return body, answer_table(body, [(f"\\text{{Loss at position {i + 1}}}", v) for i, v in enumerate(ctx.losses)] +
+                              [(r"\text{Mean loss } L", ctx.loss), (r"\text{Perplexity}", ctx.perplexity)])
 
   @classmethod
   def _build_explanation(cls, ctx):
@@ -282,10 +347,10 @@ class LanguageModelPerplexity(NumericalExercise):
       "even when another token was more probable. Its loss is the negative natural logarithm.",
     ])])
     for i, (p, loss) in enumerate(zip(ctx.selected, ctx.losses), 1):
-      section.add_element(ca.Equation(f"\\ell_{{{i}}} = -\\ln({fmt(p)}) = {fmt(loss)}"))
+      section.add_element(ca.Equation(f"\\text{{Loss at position {i}}} = -\\ln({fmt(p)}) = {fmt(loss)}"))
     terms = " + ".join(fmt(v) for v in ctx.losses)
     section.add_element(ca.Equation(f"L = \\frac{{{terms}}}{{{len(ctx.losses)}}} = {fmt(ctx.loss)}"))
-    section.add_element(ca.Equation(f"\\mathrm{{PPL}} = e^L = e^{{{fmt(ctx.loss)}}} = {fmt(ctx.perplexity)}"))
+    section.add_element(ca.Equation(f"\\text{{Perplexity}} = e^L = e^{{{fmt(ctx.loss)}}} = {fmt(ctx.perplexity)}"))
     section.add_element(ca.Paragraph([
       "Exponentiating the average loss converts it to an effective number of "
       "equally likely choices. This is the geometric mean of the inverse "
@@ -339,27 +404,35 @@ class QLearningWalkthrough(NumericalExercise):
       "A terminal transition has no future-value contribution.",
     ])])
     body.add_element(ca.Paragraph([
-      f"Learning rate η = {fmt(ctx.eta)}; discount γ = {fmt(ctx.discount)}.",
+      f"Learning rate α = {fmt(ctx.eta)}; discount γ = {fmt(ctx.discount)}.",
     ]))
-    body.add_element(ca.Table(headers=["State", "Q(left)", "Q(right)"],
-                              data=[[s, *[fmt(v) for v in row]] for s, row in ctx.initial.items()]))
-    body.add_element(ca.Table(headers=["Step", "State", "Action", "Reward", "Next state"], data=[
+    initial_table = ca.Table(headers=["State", "Q(left)", "Q(right)"],
+                             data=[[s, *[fmt(v) for v in row]] for s, row in ctx.initial.items()])
+    transition_table = ca.Table(headers=["Step", "State", "Action", "Reward", "Next state"], data=[
       [i, t["state"], ("left", "right")[t["action"]], t["reward"], t["next_state"] or "terminal"]
       for i, t in enumerate(ctx.traces, 1)
-    ]))
+    ])
+    body.add_element(ca.SideBySide(initial_table, transition_table,
+                                   left_label="Initial Q-values", right_label="Observed transitions"))
     cls.precision(body)
     answers, rows = [], []
     for i, trace in enumerate(ctx.traces, 1):
       pair = [ca.AnswerTypes.Float(trace[k], label="") for k in ("target", "updated")]
       answers.extend(pair)
       rows.append([i, *pair])
-    body.add_element(ca.Table(headers=["Step", "Target", "Updated Q-value"], data=rows))
+    body.add_element(ca.OnlyHtml([ca.Table(headers=["Step", "Target", "Updated Q-value"], data=rows)]))
+    body.add_element(ca.OnlyLatex([
+      ca.SideBySide(
+        ca.Section([ca.Paragraph([f"Step {i}: target ="]) for i in range(1, len(rows) + 1)]),
+        ca.Section([ca.Paragraph([f"Step {i}: updated Q-value ="]) for i in range(1, len(rows) + 1)]),
+      ),
+    ]))
     return body, answers
 
   @classmethod
   def _build_explanation(cls, ctx):
     section = ca.Section([ca.Equation(
-      r"Q(s,a) \leftarrow Q(s,a) + \eta\left(r + \gamma\max_{a'}Q(s',a')-Q(s,a)\right)"
+      r"Q(s,a) \leftarrow Q(s,a) + \alpha\left(r + \gamma\max_{a'}Q(s',a')-Q(s,a)\right)"
     )])
     for i, t in enumerate(ctx.traces, 1):
       section.add_element(ca.Paragraph([
@@ -426,17 +499,37 @@ class SelfAttentionForwardPass(NumericalExercise):
       f"weights and output at position(s) {positions}. "
       + ("Use a causal mask: each position can attend to itself and earlier positions. "
          if ctx.masked else "Use unmasked scaled dot-product self-attention. ")
-      + "Enter vector components left to right; subscripts on Q, K, V denote rows.",
+      + "Use q, k, and v for the query, key, and value at each position, and x′ "
+      "for its new context-aware vector. Each qᵢ, kᵢ, or vᵢ is an entire row "
+      "vector from Q, K, or V, respectively—not a single component.",
     ])])
     names = ("X", "W_Q", "W_K", "W_V")
     body.add_element(ca.Table(headers=[ca.Equation(n, inline=True) for n in names],
                               data=[[mat(ctx[n]) for n in names]]))
     cls.precision(body)
-    groups = [(f"{name}_{{{i + 1}}}", ctx[name][i])
-              for name in ("Q", "K", "V") for i in range(len(ctx.X))]
-    groups += [(f"\\alpha_{{{i + 1}}}", ctx.weights[i]) for i in ctx.positions]
-    groups += [(f"z_{{{i + 1}}}", ctx.output[i]) for i in ctx.positions]
-    return body, answer_table(body, groups)
+    answers = []
+    projections = []
+    for name, description in (("Q", "Queries"), ("K", "Keys"), ("V", "Values")):
+      group = ca.Section([ca.Paragraph([description])])
+      group.add_element(ca.OnlyHtml([ca.MathExpression([
+        name + " = ",
+        ca.Matrix([[f"{name.lower()}_{{{i + 1}}}"] for i in range(len(ctx.X))], bracket_type="b"),
+      ])]))
+      answers.extend(answer_table(group, [(f"{name.lower()}_{{{i + 1}}}", ctx[name][i])
+                                           for i in range(len(ctx.X))]))
+      projections.append(group)
+    body.add_element(ca.OnlyHtml(projections))
+    body.add_element(ca.OnlyLatex([
+      ca.SideBySide(projections[0], projections[1]),
+      projections[2],
+    ]))
+    for i in ctx.positions:
+      body.add_element(ca.Paragraph([f"Attention at position {i + 1}"]))
+      answers.extend(answer_table(body, [
+        (f"\\text{{Weights at position {i + 1}}}", ctx.weights[i]),
+        (f"x'_{{{i + 1}}}", ctx.output[i]),
+      ]))
+    return body, answers
 
   @classmethod
   def _build_explanation(cls, ctx):
@@ -453,5 +546,6 @@ class SelfAttentionForwardPass(NumericalExercise):
     for i in ctx.positions:
       section.add_element(ca.Paragraph([f"Position {i + 1}: row {i + 1} of Q is the query."]))
       allowed = list(range(i + 1 if ctx.masked else len(ctx.X)))
-      attention_solution(section, ctx.Q[i], ctx.K, ctx.V, ctx.weights[i], ctx.output[i], allowed)
+      attention_solution(section, ctx.Q[i], ctx.K, ctx.V, ctx.weights[i], ctx.output[i], allowed,
+                         position=i + 1)
     return section, []

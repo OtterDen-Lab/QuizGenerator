@@ -9,7 +9,11 @@ uv run quizgen generate --allow-generator --yaml example_files/cst463_attention_
 Every question uses seeded contexts and filters out trivial generated cases.
 Calculations retain full precision; final numeric entries use the standard
 four-decimal answer convention. Canvas instructions describe this explicitly.
-The test YAML gives each question a page of workspace.
+The test YAML gives each question a page of workspace. Canvas uses one compact
+vector answer field per vector; remove trailing decimal zeros after rounding.
+PDFs show a roomy labeled response box for each vector, rather than individual
+component boxes. Scalar answers receive smaller response boxes.
+Self-attention separates queries, keys, values, and requested output positions.
 
 | Registry name | Configuration (defaults) |
 |---|---|
@@ -29,8 +33,9 @@ Transformer exercises follow the lectures' post-norm order, use population
 variance, epsilon 0.00001, and normalization scale 1 and shift 0. Set
 `full_block: false` to ask only for the first residual sum and layer norm.
 
-Q-learning uses η for learning rate, consistent with the earlier quiz questions,
-and γ for discount. Updates are immediate and ordered; the last transition is
+Q-learning uses α for learning rate and γ for discount, matching lecture 22.
+Its initial Q-table and observed transitions appear side by side in PDF output.
+Updates are immediate and ordered; the last transition is
 terminal. Learning rates are 0.25 or 0.5; discounts are 0.5 or 0.9.
 
 The earlier matrix-based attention exercise remains available as

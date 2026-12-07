@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from QuizGenerator.generation.contentast import Equation
+from QuizGenerator.generation.contentast import Equation, MathExpression, Matrix
 from QuizGenerator.generation.premade_questions.cst463.models.advanced_sequence_questions import (
   AttentionForwardPass,
   LanguageModelPerplexity,
@@ -61,3 +61,21 @@ def test_transformer_uses_population_variance_and_post_norm():
 def test_typst_greek_subscripts_and_roman_function_names():
   assert Equation(r"\alpha_{2}").render("typst") == "$ alpha_(2) $"
   assert "\\" not in Equation(r"\mathrm{ReLU}(x)").render("typst")
+
+
+def test_composed_equation_has_no_nested_html_math_delimiters():
+  expression = MathExpression([
+    Equation(r"\mathrm{FFN}(u) =", inline=True), Matrix([[1], [2]]),
+  ])
+  html = expression.render("html")
+  assert r"\(" not in html
+  assert r"\)" not in html
+  assert r"\mathrm{FFN}(u) =" in html
+
+
+def test_typst_fraction_handles_nested_braces_and_parenthesized_terms():
+  source = r"\frac{(1)(2) + (3)(4)}{\sqrt{2}}"
+  rendered = Equation(source).render("typst")
+  assert "frac((1)(2) + (3)(4)," in rendered
+  assert r"\frac" not in rendered
+  assert r"\sqrt" not in rendered
