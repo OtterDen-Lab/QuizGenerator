@@ -42,7 +42,9 @@ class PageAllocationTests(unittest.TestCase):
 
   @unittest.skipUnless(shutil.which("typst"), "Typst is required")
   def test_typst_boundaries_and_overflow(self):
-    with tempfile.TemporaryDirectory() as directory:
+    # Snap-installed Typst has a private /tmp, so subprocesses cannot see
+    # inputs written there by Python. Use the shared checkout instead.
+    with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as directory:
       source = Path(directory) / "quiz.typ"
       # Record the actual page and vertical position at each question boundary.
       questions = '\n'.join(
@@ -88,7 +90,7 @@ class PageAllocationTests(unittest.TestCase):
         explanation=ca.Section(), questions_per_page=2,
         name=str(number), show_pdf_aids=False,
       ))
-    with tempfile.TemporaryDirectory() as directory:
+    with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as directory:
       source = Path(directory) / "quiz.typ"
       source.write_text(document.render("typst"))
       result = subprocess.run(
