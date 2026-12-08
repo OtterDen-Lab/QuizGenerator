@@ -150,6 +150,17 @@ def generate_command(
         "--qti-upload",
         help="Upload the generated Canvas QTI package to --course-id.",
     ),
+    qti_group_variations: bool = typer.Option(
+        False,
+        "--qti-group-variations",
+        help="Experimental: put each question's QTI variations in a selection group.",
+    ),
+    qti_pick_count: int = typer.Option(
+        1,
+        "--qti-pick-count",
+        min=1,
+        help="Questions to select per QTI variation group (default: 1). Requires --qti-group-variations.",
+    ),
     date_stamp: bool = typer.Option(
         False,
         "--date-stamp",
@@ -257,6 +268,8 @@ def generate_command(
             iframe_output_dir=iframe_output_dir,
             qti_variations=qti_variations,
             qti_upload=qti_upload,
+            qti_group_variations=qti_group_variations,
+            qti_pick_count=qti_pick_count,
             date_stamp=date_stamp,
             body_length=body_length,
             explanation_length=explanation_length,

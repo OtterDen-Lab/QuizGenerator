@@ -177,16 +177,33 @@ def export_qti_package(
     output_path: str | Path,
     base_seed: int | None = None,
     date_stamp: bool = False,
+    group_variations: bool = False,
+    pick_count: int = 1,
 ) -> Path:
   """Write a Canvas Classic Quiz-compatible QTI 1.2 package."""
   if variations < 1:
     raise QtiExportError("qti variations must be at least 1")
+  if not isinstance(pick_count, int) or pick_count < 1:
+    raise QtiExportError("qti pick count must be a positive integer")
+  if not group_variations and pick_count != 1:
+    raise QtiExportError("qti pick count requires grouped variations")
+  if group_variations and pick_count > variations:
+    raise QtiExportError("qti pick count cannot exceed the number of variations")
+  if group_variations and any(isinstance(source, QuestionGroup) for source in quiz.questions):
+    raise QtiExportError(
+      "Grouped QTI variations currently require standalone question definitions; "
+      "existing YAML question groups are not supported in this mode."
+    )
   destination = Path(output_path)
   destination.parent.mkdir(parents=True, exist_ok=True)
   seed_rng = random.Random(0 if base_seed is None else base_seed)
   title_suffix = f" ({datetime.now().strftime('%B %Y')})" if date_stamp else ""
   assessment_title = f"{quiz.name}{title_suffix}"
   assessment_id = _id(assessment_title, base_seed, variations)
+  if group_variations:
+    assessment_id = _id(assessment_id, "grouped")
+    if pick_count != 1:
+      assessment_id = _id(assessment_id, "pick", pick_count)
   with tempfile.TemporaryDirectory(prefix="quizgen-canvas-qti-") as temporary:
     root = Path(temporary)
     folder = root / assessment_id
@@ -194,19 +211,24 @@ def export_qti_package(
     image_assets = _QtiImageAssets(folder)
     try:
       exported: list[ExportedQuestion] = []
+      groups: list[tuple[str, list[ExportedQuestion]]] = []
       for source in quiz.questions:
         questions = source.questions if isinstance(source, QuestionGroup) else [source]
         for question in questions:
+          candidates = []
           for variation in range(1, variations + 1):
             instance = question.instantiate(rng_seed=seed_rng.randint(0, 2**31 - 1))
             if isinstance(instance, list):
               raise QtiCompatibilityError(f"{question.name}: multi-instance questions are unsupported")
-            exported.append(adapt_instance(
+            candidate = adapt_instance(
               question,
               instance,
               title=f"{question.name}{title_suffix} variation {variation}",
               image_upload=image_assets.add,
-            ))
+            )
+            exported.append(candidate)
+            candidates.append(candidate)
+          groups.append((question.name, candidates))
     except QtiCompatibilityError as exc:
       raise QtiExportError(str(exc)) from exc
     document = etree.Element("questestinterop", nsmap={None: QTI})
@@ -214,8 +236,22 @@ def export_qti_package(
     qtimetadata = etree.SubElement(assessment, "qtimetadata")
     _metadata(qtimetadata, "cc_maxattempts", "1")
     section = etree.SubElement(assessment, "section", ident="root_section")
-    for number, question in enumerate(exported, 1):
-      section.append(_item(question, number))
+    if group_variations:
+      number = 0
+      for group_number, (name, candidates) in enumerate(groups, 1):
+        group = etree.SubElement(section, "section", ident=_id(assessment_id, "group", group_number), title=name)
+        # Match CC::Qti::QtiGenerator#add_group in Canvas's own exporter.
+        ordering = etree.SubElement(group, "selection_ordering")
+        selection = etree.SubElement(ordering, "selection")
+        etree.SubElement(selection, "selection_number").text = str(pick_count)
+        extension = etree.SubElement(selection, "selection_extension")
+        etree.SubElement(extension, "points_per_item").text = str(candidates[0].points)
+        for question in candidates:
+          number += 1
+          group.append(_item(question, number))
+    else:
+      for number, question in enumerate(exported, 1):
+        section.append(_item(question, number))
     item_path = folder / f"{assessment_id}.xml"
     item_path.write_bytes(etree.tostring(document, encoding="UTF-8", xml_declaration=True, pretty_print=True))
     manifest = etree.Element("manifest", nsmap={None: IMSCP}, identifier=_id("manifest", assessment_id))

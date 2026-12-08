@@ -1,0 +1,21 @@
+# One pick-one group per question type when exported with --qti-group-variations.
+name: "Exam 3 review"
+practice: false
+questions:
+  1:
+    _config:
+      preserve_order: true
+    Attention:
+      class: cst463.attention.forward-pass
+    SelfAttention:
+      class: cst463.attention.self-attention
+      target_position: 2
+      causal_mask: false
+    Transformer:
+      class: cst463.transformer.finish-block
+      full_block: true
+    Perplexity:
+      class: cst463.language-model.perplexity
+    QLearning:
+      class: cst463.rl.q-learning
+      num_steps: 3

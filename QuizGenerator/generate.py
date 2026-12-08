@@ -1108,6 +1108,8 @@ def generate_quiz(
     iframe_output_dir: str | None = None,
     qti_variations: int = 0,
     qti_upload: bool = False,
+    qti_group_variations: bool = False,
+    qti_pick_count: int = 1,
     date_stamp: bool = False,
     body_length: int | None = None,
     explanation_length: int | None = None,
@@ -1116,6 +1118,14 @@ def generate_quiz(
 ):
 
   start_time = time.time()
+  if qti_group_variations and qti_variations < 1:
+    raise QuizGenError("--qti-group-variations requires --qti-variations at least 1.")
+  if qti_pick_count < 1:
+    raise QuizGenError("--qti-pick-count must be at least 1.")
+  if qti_pick_count != 1 and not qti_group_variations:
+    raise QuizGenError("--qti-pick-count requires --qti-group-variations.")
+  if qti_group_variations and qti_pick_count > qti_variations:
+    raise QuizGenError("--qti-pick-count cannot exceed --qti-variations.")
   with open(path_to_quiz_yaml) as fid:
     raw_exam_dicts = list(yaml.safe_load_all(fid))
 
@@ -1183,6 +1193,8 @@ def generate_quiz(
           output_path=Path("out") / output_name,
           base_seed=base_seed,
           date_stamp=date_stamp,
+          group_variations=qti_group_variations,
+          pick_count=qti_pick_count,
         )
       except QtiExportError as exc:
         raise QuizGenError(str(exc)) from exc

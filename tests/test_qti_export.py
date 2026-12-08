@@ -3,11 +3,12 @@ from __future__ import annotations
 import re
 import zipfile
 
+import pytest
 from lxml import etree
 
-from QuizGenerator.generation.question import QuestionRegistry
+from QuizGenerator.generation.question import QuestionGroup, QuestionRegistry
 from QuizGenerator.generation.quiz import Quiz
-from QuizGenerator.qti_export import export_qti_package
+from QuizGenerator.qti_export import QtiExportError, export_qti_package
 
 
 def _quiz():
@@ -18,18 +19,65 @@ def _quiz():
   }])[0]
 
 
-def test_qti_export_writes_deterministic_pick_one_package(tmp_path):
+def test_qti_export_writes_deterministic_flat_package(tmp_path):
   first = export_qti_package(_quiz(), variations=2, output_path=tmp_path / "first.zip", base_seed=12)
   second = export_qti_package(_quiz(), variations=2, output_path=tmp_path / "second.zip", base_seed=12)
   with zipfile.ZipFile(first) as archive:
     item_name = next(name for name in archive.namelist() if name.endswith(".xml") and name != "imsmanifest.xml")
     assessment = etree.fromstring(archive.read(item_name))
     assert len(assessment.xpath('//*[local-name()="item"]')) == 2
+    assert not assessment.xpath('//*[local-name()="selection_number"]')
     first_items = [archive.read(item_name)]
   with zipfile.ZipFile(second) as archive:
     item_name = next(name for name in archive.namelist() if name.endswith(".xml") and name != "imsmanifest.xml")
     second_items = [archive.read(item_name)]
   assert first_items == second_items
+
+
+def test_qti_grouped_variations_preserve_groups_points_and_candidates(tmp_path):
+  QuestionRegistry.load_premade_questions()
+  quiz = Quiz.from_exam_dicts([{
+    "name": "Two groups",
+    "questions": {
+      1: {"First": {"class": "math130.FunctionEvaluation"}},
+      2: {"Second": {"class": "math130.FunctionEvaluation"}},
+    },
+  }])[0]
+  documents = []
+  for filename in ("first.zip", "second.zip"):
+    package = export_qti_package(
+      quiz, variations=3, group_variations=True,
+      output_path=tmp_path / filename, base_seed=123,
+    )
+    with zipfile.ZipFile(package) as archive:
+      path = next(n for n in archive.namelist() if n.endswith(".xml") and n != "imsmanifest.xml")
+      documents.append(archive.read(path))
+  assert documents[0] == documents[1]
+  document = etree.fromstring(documents[0])
+  ns = {"q": "http://www.imsglobal.org/xsd/ims_qtiasiv1p2"}
+  root = document.find("q:assessment/q:section", ns)
+  assert len(root.findall("q:item", ns)) == 0
+  groups = root.findall("q:section", ns)
+  assert [g.get("title") for g in groups] == ["First", "Second"]
+  for group, points in zip(groups, (1, 2)):
+    selection = group.find("q:selection_ordering/q:selection", ns)
+    assert selection.find("q:selection_number", ns).text == "1"
+    assert float(selection.find("q:selection_extension/q:points_per_item", ns).text) == points
+    items = group.findall("q:item", ns)
+    assert len(items) == 3
+    assert [item.get("title") for item in items] == [f"{group.get('title')} variation {i}" for i in (1, 2, 3)]
+    for item in items:
+      assert float(item.xpath('.//q:qtimetadatafield[q:fieldlabel="points_possible"]/q:fieldentry/text()', namespaces=ns)[0]) == points
+      assert item.find("q:itemfeedback", ns) is not None
+  identifiers = document.xpath("//q:item/@ident", namespaces=ns)
+  assert len(set(identifiers)) == 6
+
+
+def test_grouped_qti_rejects_existing_yaml_groups_in_prototype(tmp_path):
+  quiz = _quiz()
+  quiz.questions = [QuestionGroup(quiz.questions, pick_once=False)]
+  with pytest.raises(QtiExportError, match="standalone question definitions"):
+    export_qti_package(quiz, variations=3, group_variations=True, output_path=tmp_path / "invalid.zip")
 
 
 def test_qti_export_supports_canvas_dropdown_answers(tmp_path):

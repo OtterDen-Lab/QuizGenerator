@@ -1,0 +1,14 @@
+# Import with --qti-variations 3 --qti-group-variations.
+# Expected in Canvas Classic Quizzes: two groups, each picking one of three
+# candidates. Students receive two questions worth three points total.
+name: "CST463 QTI Group Import Test"
+practice: false
+questions:
+  1:
+    _config:
+      preserve_order: true
+    Attention:
+      class: cst463.attention.forward-pass
+  2:
+    Perplexity:
+      class: cst463.language-model.perplexity
