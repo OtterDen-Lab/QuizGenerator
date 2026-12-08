@@ -77,3 +77,31 @@ def test_typer_rejects_underscore_flag_names():
     assert "--num_pdfs" in plain_output
     assert "No such option:" in plain_output or "Did you mean" in plain_output
     assert "--num-pdfs" in plain_output
+
+
+def test_banks_status_is_read_only_and_expands_env(monkeypatch):
+    from pathlib import Path
+    from unittest.mock import Mock
+
+    configure = Mock()
+    monkeypatch.setattr(typer_cli, "_configure_runtime", configure)
+    canvas = Mock()
+    monkeypatch.setattr(typer_cli, "CanvasInterface", Mock(return_value=canvas))
+    prepare = Mock()
+    monkeypatch.setattr("QuizGenerator.question_banks.prepare_question_banks", prepare)
+    status = Mock(return_value=[{
+        "quiz": "Review", "question": "QLearning", "action": "create",
+        "count": 0, "required": 100, "bank_id": None, "reason": None,
+        "title": "0.34.0 : cst463.rl.q-learning : num_steps=5",
+        "configuration": {"num_steps": 5},
+    }])
+    monkeypatch.setattr("QuizGenerator.question_banks.question_bank_status", status)
+    result = CliRunner().invoke(typer_cli.app, [
+        "banks", "--status", "--yaml", "quiz.yaml", "--course-id", "33852",
+    ])
+    assert result.exit_code == 0, result.output
+    prepare.assert_not_called()
+    status.assert_called_once_with("quiz.yaml", canvas.get_course.return_value.course, size=100)
+    assert "create" in result.output
+    assert '"num_steps": 5' in result.output
+    assert configure.call_args.kwargs["env"] == str(Path.home() / ".env")

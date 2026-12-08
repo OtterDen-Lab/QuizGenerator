@@ -862,8 +862,7 @@ def upload_quiz_to_canvas(
   bank_ids = {}
   if question_banks is not None:
     for question in ordered_questions:
-      if not isinstance(question, QuestionGroup):
-        bank_ids[id(question)] = question_banks.ensure(question)
+      bank_ids[id(question)] = question_banks.ensure(question)
   if assignment_group is None:
     assignment_group = canvas_course.create_assignment_group()
 

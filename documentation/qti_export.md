@@ -72,7 +72,7 @@ Use bank references when uploading a quiz to keep its editor compact:
 quizgen generate --yaml quiz.yaml --num-canvas 10 --canvas-banks --course-id 12345 --prod
 ```
 
-`--canvas-banks` opts into course-local banks for default premade questions.
+`--canvas-banks` opts into course-local banks for premade questions, including configured variants.
 `--bank-size` defaults to 100 candidates. Banks use the installed QuizGenerator
 version and canonical registered name, for example
 `0.33.0 : cst463.cnn.output-size`. Aliases resolve to the registered name.
@@ -88,27 +88,61 @@ migration alias as their object-bank identifier. This keeps Canvas's quiz
 preprocessing from assigning the questions to a separate bank.
 Older version banks remain available for existing quizzes.
 
-Customized definitions, patchwork questions, and existing YAML question groups
-use the existing inline upload path. Topic, tags, and PDF spacing do not
-prevent bank reuse. Question-generating options do, including explicitly
-supplied defaults. `--num-canvas` controls inline variations; `--bank-size`
+Configured definitions use a separate bank named
+`VERSION : REGISTERED-NAME : key=value,key=value`. For example, a Q-learning
+question with `num_steps: 5` uses a different bank from the default question or
+one with `num_steps: 3`. For example:
+`0.34.0 : cst463.rl.q-learning : num_steps=5`. Explicit generation options
+are sorted by key, with comma-separated `key=value` pairs instead of a hash.
+Values use compact JSON: strings are quoted, booleans use `true`/`false`, and
+nested mappings are sorted too. Titles longer than 255 characters fall back
+to inline upload with an explanation; configurations are never silently truncated. YAML mapping order does not matter, and equivalent top-level
+and `kwargs` forms resolve to the same bank. Top-level options take precedence,
+matching quiz parsing. Topic, tags, points, names, and PDF spacing do not affect
+bank identity. Configurations are also passed to question generation; they are
+not just labels. Explicit options equal to class defaults still receive a
+configured bank; omitted options retain the existing default bank names.
+
+Patchwork questions (FromText, FromYaml, FromGenerator), custom classes, and
+existing YAML question groups retain inline uploads. Replay-specific options,
+runtime diagnostic overrides, and configurations that cannot be represented
+safely as JSON also retain inline uploads. The log gives a specific reason for
+each fallback. Supported configuration values are strings, booleans, finite
+numbers, nulls, lists, and mappings with string keys. List order and scalar types
+remain significant. `--num-canvas` controls inline variations; `--bank-size`
 controls bank capacity independently. Candidates are sampled variations,
 not a guarantee of 100 distinct question contents.
 
-To prepare all default banks required by a YAML file without creating quizzes:
+To prepare all eligible banks required by a YAML file without creating quizzes:
 
 ```sh
 quizgen banks --yaml quiz.yaml --course-id 12345 --prod
 ```
 
-This uses the currently installed code version. It skips customized definitions
-and prepares eligible members of YAML groups individually. It does not enumerate
-every registered type. Both commands support `--env` and target the test Canvas
-instance unless `--prod` is supplied. The token must permit bank listing, question
-counts, content migrations, and (for quiz uploads) quiz and group creation.
-Validate imports, bank counts, and preview/edit behavior in your Canvas instance
-before using the workflow for an assessment. New Quizzes item banks are outside
-this workflow.
+To inspect the same plan without importing banks or creating quizzes:
+
+```sh
+quizgen banks --status --yaml quiz.yaml --bank-size 100 --course-id 12345 --prod
+```
+
+Status lists each quiz/question, the exact bank title, current and required
+counts, bank ID, and an action: `reuse`, `create`, `grow`, `ambiguous`, or `inline`.
+Configured questions show their option values; inline and ambiguous rows explain
+why they cannot use a bank automatically. The plan and uploader share the same
+matching logic. Status does not audit existing quizzes; it checks the banks
+required by the supplied YAML against the target course's current bank list.
+
+Both commands use the currently installed code version and support `--env`
+(including `~/` paths). They skip inline-only definitions and do not enumerate
+every registered type. The test Canvas instance is used unless `--prod` is
+supplied. Status needs permission to read banks and counts; preparation also
+needs content migration permissions, and uploads need quiz/group creation.
+New Quizzes item banks are outside this workflow.
+
+Future work: audit which existing quizzes reference each bank ID, then use that
+inventory to plan selective updates to newer version/configuration banks.
+Updating existing quiz references is a separate workflow and is not performed
+by status, preparation, or new-quiz uploads.
 
 Run the bank and QTI regression checks with:
 

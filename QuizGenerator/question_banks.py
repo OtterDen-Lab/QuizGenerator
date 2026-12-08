@@ -1,7 +1,8 @@
-"""Versioned, course-local Classic Quiz banks for default premade questions."""
+"""Versioned, course-local Classic Quiz banks for premade question configurations."""
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import tempfile
 from importlib.metadata import version
@@ -19,7 +20,7 @@ from QuizGenerator.qti_export import (
 
 log = logging.getLogger(__name__)
 
-# Only presentation and classification options can share a default bank.
+# Metadata excluded from a bank's generation configuration.
 _PRESENTATION_OPTIONS = {
   "name", "points_value", "points", "class", "topic", "tags", "spacing",
   "questions_per_page", "extra_pages", "show_pdf_aids",
@@ -27,22 +28,71 @@ _PRESENTATION_OPTIONS = {
 }
 
 
-def bank_class_name(question) -> str | None:
+def _question_request(question) -> tuple[str | None, dict, str | None]:
+  if isinstance(question, QuestionGroup):
+    return None, {}, "YAML question groups use inline selection semantics"
   options = getattr(question, "registry_options", None)
-  if options is None or isinstance(question, QuestionGroup):
-    return None
-  if not type(question).__module__.startswith("QuizGenerator.generation.premade_questions."):
-    return None
-  if options.get("kwargs") or set(options) - _PRESENTATION_OPTIONS - {"kwargs"}:
-    return None
-  if options.get("rng_seed_offset", 0) != 0:
-    return None
-  # Runtime diagnostic overrides must never be hidden by a bank reference.
-  if any(key in question.extra_attrs for key in (
+  if options is None:
+    return None, {}, "question has no registered construction options"
+  module = type(question).__module__
+  if not module.startswith("QuizGenerator.generation.premade_questions."):
+    return None, {}, "custom question classes are not managed as versioned banks"
+  if module == "QuizGenerator.generation.premade_questions.basic":
+    return None, {}, "patchwork questions (FromText, FromYaml, FromGenerator) use inline uploads"
+  diagnostics = sorted(key for key in (
     "body_length", "explanation_length", "canvas_suppress_parts",
-  )):
-    return None
-  return question.registered_name
+  ) if key in question.extra_attrs)
+  if diagnostics:
+    return None, {}, "runtime diagnostic overrides: " + ", ".join(diagnostics)
+  nested = options.get("kwargs", {})
+  if not isinstance(nested, dict):
+    return None, {}, "kwargs must be a mapping"
+  merged = {**nested, **{key: value for key, value in options.items() if key != "kwargs"}}
+  for key in ("rng_seed", "question_id", "seed_group"):
+    if key in merged:
+      return None, {}, f"per-question replay option: {key}"
+  if merged.get("rng_seed_offset", 0) != 0:
+    return None, {}, "nonzero rng_seed_offset requires inline generation"
+  configuration = {key: value for key, value in merged.items() if key not in _PRESENTATION_OPTIONS}
+
+  def validate(value, path):
+    if value is None or type(value) in (str, bool, int, float):
+      return
+    if type(value) is list:
+      for index, item in enumerate(value):
+        validate(item, f"{path}[{index}]")
+      return
+    if type(value) is dict and all(type(key) is str for key in value):
+      for key, item in value.items():
+        validate(item, f"{path}.{key}")
+      return
+    raise ValueError(f"unsupported configuration at {path}: {type(value).__name__}")
+
+  try:
+    validate(configuration, "options")
+    # Round-trip to snapshot mutable options and reject non-finite numbers.
+    configuration = json.loads(json.dumps(configuration, sort_keys=True, allow_nan=False))
+  except (TypeError, ValueError, RecursionError) as exc:
+    return None, {}, f"configuration cannot be fingerprinted: {exc}"
+  return question.registered_name, configuration, None
+
+
+def bank_class_name(question) -> str | None:
+  """Return the canonical class name for a bankable question."""
+  return _question_request(question)[0]
+
+
+def _bank_title(code_version: str, registered_name: str, configuration: dict) -> str:
+  title = f"{code_version} : {registered_name}"
+  if configuration:
+    # JSON values preserve scalar types and sort nested mappings as well.
+    summary = ",".join(
+      f"{key if key.isidentifier() else json.dumps(key)}="
+      + json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+      for key, value in sorted(configuration.items())
+    )
+    title += f" : {summary}"
+  return title
 
 
 class QuestionBanks:
@@ -68,26 +118,53 @@ class QuestionBanks:
         return banks
       page += 1
 
-  def ensure(self, question) -> int | None:
-    registered_name = bank_class_name(question)
-    if registered_name is None:
-      return None
-    title = f"{self.version} : {registered_name}"
+  def inspect(self, question) -> dict:
+    """Plan one upload without creating a bank, migration, or quiz."""
+    registered_name, configuration, reason = _question_request(question)
+    row = {"question": question.name, "class": registered_name,
+           "configuration": configuration, "title": None, "bank_id": None,
+           "count": 0, "required": self.size, "additional": 0, "reason": reason}
+    if reason:
+      return {**row, "action": "inline"}
+    title = _bank_title(self.version, registered_name, configuration)
+    # Keep the full configuration visible; never truncate it into an ambiguous
+    # name when Canvas stores the bank title in its bounded string column.
+    if len(title) > 255:
+      return {**row, "action": "inline", "reason":
+              "readable bank title exceeds 255 characters; simplify the configuration"}
     if self._banks is None:
       self._banks = self._list()
     matching = [bank for bank in self._banks if bank["title"] == title]
     sufficient = [bank for bank in matching if bank.get("assessment_question_count", 0) >= self.size]
+    row["title"] = title
     if sufficient:
-      bank = max(sufficient, key=lambda bank: bank["assessment_question_count"])
-      log.info("Reusing question bank %s (%s questions)", title, bank["assessment_question_count"])
-      return bank["id"]
+      chosen = max(sufficient, key=lambda bank: (bank["assessment_question_count"], -bank["id"]))
+      return {**row, "action": "reuse", "bank_id": chosen["id"],
+              "count": chosen["assessment_question_count"]}
     if len(matching) > 1:
-      raise QtiUploadError(f"Multiple undersized banks named {title!r}; resolve duplicates before importing")
+      return {**row, "action": "ambiguous", "reason":
+              f"Multiple undersized banks named {title!r}; resolve duplicates before importing"}
     existing = matching[0] if matching else None
     count = existing.get("assessment_question_count", 0) if existing else 0
-    settings = {"question_bank_id": existing["id"]} if existing else {"question_bank_name": title}
-    default_question = QuestionRegistry.create(registered_name, name=registered_name, points_value=1)
-    bank_quiz = Quiz(title, [default_question], practice=False)
+    return {**row, "action": "grow" if existing else "create",
+            "bank_id": existing["id"] if existing else None,
+            "count": count, "additional": self.size - count}
+
+  def ensure(self, question) -> int | None:
+    plan = self.inspect(question)
+    if plan["action"] == "inline":
+      log.info("Inline upload for %s: %s", question.name, plan["reason"])
+      return None
+    if plan["action"] == "ambiguous":
+      raise QtiUploadError(plan["reason"])
+    registered_name, configuration, title = plan["class"], plan["configuration"], plan["title"]
+    if plan["action"] == "reuse":
+      log.info("Reusing question bank %s (%s questions)", title, plan["count"])
+      return plan["bank_id"]
+    existing_id, count = plan["bank_id"], plan["count"]
+    settings = {"question_bank_id": existing_id} if existing_id is not None else {"question_bank_name": title}
+    configured_question = QuestionRegistry.create(registered_name, name=registered_name, points_value=1, **configuration)
+    bank_quiz = Quiz(title, [configured_question], practice=False)
     log.info("Preparing question bank %s (%s additional candidates)", title, self.size - count)
     with tempfile.TemporaryDirectory(prefix="quizgen-bank-") as temporary:
       package = export_qti_package(
@@ -98,14 +175,14 @@ class QuestionBanks:
         # Match CC::CCHelper.create_key(title, "assessment_question_bank").
         bank_migration_id=(
           "i" + hashlib.md5(("assessment_question_bank" + title).encode()).hexdigest()
-          if existing else None
+          if existing_id is not None else None
         ),
       )
       upload_qti_package(self.course, package, settings=settings)
     self._banks = self._list()
     sufficient = [bank for bank in self._banks if bank["title"] == title
                   and bank.get("assessment_question_count", 0) >= self.size
-                  and (existing is None or bank["id"] == existing["id"])]
+                  and (existing_id is None or bank["id"] == existing_id)]
     if len(sufficient) != 1:
       observed = [f"id={bank['id']}: {bank.get('assessment_question_count', 'unknown')} questions"
                   for bank in self._banks if bank["title"] == title]
@@ -116,12 +193,16 @@ class QuestionBanks:
     return sufficient[0]["id"]
 
 
+def question_bank_status(path, course, *, size: int = 100) -> list[dict]:
+  """Read the banks needed by a YAML file and report the planned actions."""
+  banks = QuestionBanks(course, size=size)
+  return [{"quiz": quiz.name, **banks.inspect(question)}
+          for quiz in Quiz.from_yaml(path) for question in quiz.questions]
+
+
 def prepare_question_banks(path, course, *, size: int = 100) -> None:
-  """Prepare default banks required by a YAML definition, without creating quizzes."""
+  """Prepare banks required by a YAML definition, without creating quizzes."""
   banks = QuestionBanks(course, size=size)
   for quiz in Quiz.from_yaml(path):
-    for source in quiz.questions:
-      questions = source.questions if isinstance(source, QuestionGroup) else [source]
-      for question in questions:
-        if banks.ensure(question) is None:
-          log.info("Skipping customized or patchwork question %s", question.name)
+    for question in quiz.questions:
+      banks.ensure(question)

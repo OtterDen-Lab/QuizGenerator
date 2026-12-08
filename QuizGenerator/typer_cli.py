@@ -5,6 +5,7 @@ Typer front-end for quizgen.
 
 from __future__ import annotations
 
+import json
 import os
 from contextlib import contextmanager
 from pathlib import Path
@@ -109,7 +110,7 @@ def generate_command(
     num_canvas: int = typer.Option(
         0, "--num-canvas", min=0, help="How many variations to upload to Canvas."
     ),
-    canvas_banks: bool = typer.Option(False, "--canvas-banks", help="Reuse versioned banks for default premade questions."),
+    canvas_banks: bool = typer.Option(False, "--canvas-banks", help="Reuse versioned banks for premade question configurations."),
     bank_size: int = typer.Option(100, "--bank-size", min=1, help="Minimum candidates per versioned bank (default: 100)."),
     body_length: int | None = typer.Option(
         None,
@@ -283,23 +284,41 @@ def generate_command(
 
 @app.command("banks")
 def banks_command(
-    quiz_yaml: str = typer.Option(..., "--yaml", help="Quiz definition whose default banks to prepare."),
+    quiz_yaml: str = typer.Option(..., "--yaml", help="Quiz definition whose banks to prepare or inspect."),
     course_id: int = typer.Option(..., "--course-id"),
     bank_size: int = typer.Option(100, "--bank-size", min=1),
     prod: bool = typer.Option(False, "--prod", help="Use production Canvas."),
     env: str = typer.Option("~/.env", "--env"),
     debug: bool = typer.Option(False, "--debug"),
+    status: bool = typer.Option(False, "--status", help="Read-only: show which banks would be reused, created, or grown."),
 ) -> None:
     """Prepare current-version question banks without creating a quiz."""
     from QuizGenerator.qti_export import QtiExportError, QtiUploadError
-    from QuizGenerator.question_banks import prepare_question_banks
+    from QuizGenerator.question_banks import (
+        prepare_question_banks,
+        question_bank_status,
+    )
 
     with _quizgen_error_boundary():
+        env = str(Path(env).expanduser())
         _configure_runtime(env=env, debug=debug)
         canvas = CanvasInterface(prod=prod, env_path=env)
         course = canvas.get_course(course_id=course_id)
         try:
-            prepare_question_banks(quiz_yaml, course.course, size=bank_size)
+            if status:
+                rows = question_bank_status(quiz_yaml, course.course, size=bank_size)
+                typer.echo("Quiz\tQuestion\tAction\tCount/Required\tBank ID\tBank / Reason")
+                for row in rows:
+                    typer.echo("\t".join(str(value) for value in (
+                        row["quiz"], row["question"], row["action"],
+                        f"{row['count']}/{row['required']}",
+                        row["bank_id"] if row["bank_id"] is not None else "-",
+                        row["reason"] or row["title"],
+                    )))
+                    if row["configuration"]:
+                        typer.echo("  Configuration: " + json.dumps(row["configuration"], sort_keys=True))
+            else:
+                prepare_question_banks(quiz_yaml, course.course, size=bank_size)
         except (QtiExportError, QtiUploadError) as exc:
             raise QuizGenError(str(exc)) from exc
 
