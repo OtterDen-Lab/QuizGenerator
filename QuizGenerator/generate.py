@@ -855,7 +855,15 @@ def upload_quiz_to_canvas(
     max_backoff_attempts=None,
     quiet: bool = False,
     canvas_upload_workers: int | None = None,
+    question_banks=None,
 ):
+  ordered_questions = quiz.get_ordered_questions(optimize_layout=optimize_layout)
+  # Complete and verify imports before creating a quiz that references them.
+  bank_ids = {}
+  if question_banks is not None:
+    for question in ordered_questions:
+      if not isinstance(question, QuestionGroup):
+        bank_ids[id(question)] = question_banks.ensure(question)
   if assignment_group is None:
     assignment_group = canvas_course.create_assignment_group()
 
@@ -866,7 +874,6 @@ def upload_quiz_to_canvas(
     description=quiz.description
   )
 
-  ordered_questions = quiz.get_ordered_questions(optimize_layout=optimize_layout)
   total_questions = len(ordered_questions)
   log.info(f"Starting to push quiz '{title or canvas_quiz.title}' with {total_questions} questions to Canvas")
   log.info(f"Target: {num_variations} variations per question")
@@ -925,6 +932,18 @@ def upload_quiz_to_canvas(
     label = f"[{question_i + 1}/{total_questions}] {question.name}"
     log.info(f"Preparing question {label}")
     seed_base = question_i * 100_000
+
+    bank_id = bank_ids.get(id(question))
+    if bank_id is not None:
+      canvas_quiz.create_question_group([{
+        "name": question.name,
+        "pick_count": 1,
+        "question_points": question.points_value,
+        "assessment_question_bank_id": bank_id,
+      }])
+      if overall_bar is not None:
+        overall_bar.update(num_variations * 2)
+      continue
 
     if isinstance(question, QuestionGroup):
       if question.pick_once:
@@ -1115,9 +1134,13 @@ def generate_quiz(
     explanation_length: int | None = None,
     canvas_suppress_parts: set[str] | None = None,
     canvas_upload_workers: int | None = None,
+    canvas_banks: bool = False,
+    bank_size: int = 100,
 ):
 
   start_time = time.time()
+  if canvas_banks and num_canvas < 1:
+    raise QuizGenError("--canvas-banks requires --num-canvas at least 1; use quizgen banks to prepare banks alone.")
   if qti_group_variations and qti_variations < 1:
     raise QuizGenError("--qti-group-variations requires --qti-variations at least 1.")
   if qti_pick_count < 1:
@@ -1222,6 +1245,10 @@ def generate_quiz(
   if num_canvas > 0:
     canvas_interface = CanvasInterface(prod=use_prod, env_path=env_path)
     canvas_course = canvas_interface.get_course(course_id=course_id)
+    question_banks = None
+    if canvas_banks:
+      from QuizGenerator.question_banks import QuestionBanks
+      question_banks = QuestionBanks(canvas_course.course, size=bank_size)
 
     # Create assignment group once, with delete flag if specified
     assignment_group = canvas_course.create_assignment_group(
@@ -1300,7 +1327,13 @@ def generate_quiz(
       }
       if canvas_upload_workers is not None:
         upload_kwargs["canvas_upload_workers"] = canvas_upload_workers
-      upload_quiz_to_canvas(canvas_course, quiz, num_canvas, **upload_kwargs)
+      if canvas_banks:
+        upload_kwargs["question_banks"] = question_banks
+      from QuizGenerator.qti_export import QtiExportError, QtiUploadError
+      try:
+        upload_quiz_to_canvas(canvas_course, quiz, num_canvas, **upload_kwargs)
+      except (QtiExportError, QtiUploadError) as exc:
+        raise QuizGenError(f"Canvas question bank upload failed: {exc}") from exc
     
     quiz.describe()
 

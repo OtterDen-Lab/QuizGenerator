@@ -11,12 +11,13 @@ class QtiUploadError(RuntimeError):
   """Canvas rejected or failed a QTI content migration."""
 
 
-def upload_qti_package(course, package_path: str | Path, *, timeout: float = 300) -> object:
+def upload_qti_package(course, package_path: str | Path, *, timeout: float = 300, settings: dict | None = None) -> object:
   """Upload a QTI package through Canvas's required two-step migration flow."""
   package = Path(package_path)
   migration = course.create_content_migration(
     "qti_converter",
     pre_attachment={"name": package.name, "size": package.stat().st_size},
+    **({"settings": settings} if settings else {}),
   )
   attachment = getattr(migration, "pre_attachment", None)
   if not attachment or not attachment.get("upload_url"):

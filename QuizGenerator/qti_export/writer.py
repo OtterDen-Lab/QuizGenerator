@@ -179,10 +179,14 @@ def export_qti_package(
     date_stamp: bool = False,
     group_variations: bool = False,
     pick_count: int = 1,
+    bank_only: bool = False,
+    bank_title: str | None = None,
 ) -> Path:
   """Write a Canvas Classic Quiz-compatible QTI 1.2 package."""
   if variations < 1:
     raise QtiExportError("qti variations must be at least 1")
+  if bank_only and group_variations:
+    raise QtiExportError("bank-only export cannot contain quiz groups")
   if not isinstance(pick_count, int) or pick_count < 1:
     raise QtiExportError("qti pick count must be a positive integer")
   if not group_variations and pick_count != 1:
@@ -232,10 +236,17 @@ def export_qti_package(
     except QtiCompatibilityError as exc:
       raise QtiExportError(str(exc)) from exc
     document = etree.Element("questestinterop", nsmap={None: QTI})
-    assessment = etree.SubElement(document, "assessment", ident=assessment_id, title=assessment_title)
-    qtimetadata = etree.SubElement(assessment, "qtimetadata")
-    _metadata(qtimetadata, "cc_maxattempts", "unlimited")
-    section = etree.SubElement(assessment, "section", ident="root_section")
+    if bank_only:
+      section = etree.SubElement(document, "objectbank", ident=assessment_id)
+      # Leave the title unspecified when importing into an existing bank:
+      # Canvas's migration question_bank_id applies to unassigned questions.
+      if bank_title is not None:
+        _metadata(etree.SubElement(section, "qtimetadata"), "bank_title", bank_title)
+    else:
+      assessment = etree.SubElement(document, "assessment", ident=assessment_id, title=assessment_title)
+      qtimetadata = etree.SubElement(assessment, "qtimetadata")
+      _metadata(qtimetadata, "cc_maxattempts", "unlimited")
+      section = etree.SubElement(assessment, "section", ident="root_section")
     if group_variations:
       number = 0
       for group_number, (name, candidates) in enumerate(groups, 1):
@@ -251,7 +262,10 @@ def export_qti_package(
           group.append(_item(question, number))
     else:
       for number, question in enumerate(exported, 1):
-        section.append(_item(question, number))
+        item = _item(question, number)
+        if bank_only:
+          item.set("ident", _id(assessment_id, "item", number))
+        section.append(item)
     item_path = folder / f"{assessment_id}.xml"
     item_path.write_bytes(etree.tostring(document, encoding="UTF-8", xml_declaration=True, pretty_print=True))
     manifest = etree.Element("manifest", nsmap={None: IMSCP}, identifier=_id("manifest", assessment_id))

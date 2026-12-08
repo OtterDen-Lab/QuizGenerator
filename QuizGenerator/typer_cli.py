@@ -109,6 +109,8 @@ def generate_command(
     num_canvas: int = typer.Option(
         0, "--num-canvas", min=0, help="How many variations to upload to Canvas."
     ),
+    canvas_banks: bool = typer.Option(False, "--canvas-banks", help="Reuse versioned banks for default premade questions."),
+    bank_size: int = typer.Option(100, "--bank-size", min=1, help="Minimum candidates per versioned bank (default: 100)."),
     body_length: int | None = typer.Option(
         None,
         "--body-length",
@@ -249,6 +251,8 @@ def generate_command(
             num_pdfs=num_pdfs,
             num_htmls=num_htmls,
             num_canvas=num_canvas,
+            canvas_banks=canvas_banks,
+            bank_size=bank_size,
             use_prod=prod,
             course_id=course_id,
             delete_assignment_group=delete_assignment_group,
@@ -276,6 +280,29 @@ def generate_command(
             canvas_suppress_parts=suppress_parts,
             canvas_upload_workers=canvas_upload_workers,
         )
+
+@app.command("banks")
+def banks_command(
+    quiz_yaml: str = typer.Option(..., "--yaml", help="Quiz definition whose default banks to prepare."),
+    course_id: int = typer.Option(..., "--course-id"),
+    bank_size: int = typer.Option(100, "--bank-size", min=1),
+    prod: bool = typer.Option(False, "--prod", help="Use production Canvas."),
+    env: str = typer.Option("~/.env", "--env"),
+    debug: bool = typer.Option(False, "--debug"),
+) -> None:
+    """Prepare current-version question banks without creating a quiz."""
+    from QuizGenerator.qti_export import QtiExportError, QtiUploadError
+    from QuizGenerator.question_banks import prepare_question_banks
+
+    with _quizgen_error_boundary():
+        _configure_runtime(env=env, debug=debug)
+        canvas = CanvasInterface(prod=prod, env_path=env)
+        course = canvas.get_course(course_id=course_id)
+        try:
+            prepare_question_banks(quiz_yaml, course.course, size=bank_size)
+        except (QtiExportError, QtiUploadError) as exc:
+            raise QuizGenError(str(exc)) from exc
+
 
 @app.command("practice")
 def practice_command(

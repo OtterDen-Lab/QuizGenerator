@@ -252,6 +252,10 @@ class QuestionRegistry:
             raise ValueError(f"Unknown question type: {question_type}")
 
     new_question : Question = cls._registry[question_key](**kwargs)
+    # Preserve the resolved registry identity and the caller's configuration.
+    # Constructors may consume options before Question.__init__ sees them.
+    new_question.registered_name = question_key
+    new_question.registry_options = dict(kwargs)
     # Note: Don't build context here - instantiate() handles it
     # Calling it here would consume RNG calls and break QR code regeneration
     return new_question

@@ -63,3 +63,52 @@ The prototype supports one selection group per standalone question definition.
 Existing YAML question groups are explicitly rejected in this mode; per-group
 pick-count overrides and nested selection semantics are future work. Variations are
 seeded samples, not guaranteed to have distinct numeric values.
+
+## Versioned question banks (Classic Quizzes)
+
+Use bank references when uploading a quiz to keep its editor compact:
+
+```sh
+quizgen generate --yaml quiz.yaml --num-canvas 10 --canvas-banks --course-id 12345 --prod
+```
+
+`--canvas-banks` opts into course-local banks for default premade questions.
+`--bank-size` defaults to 100 candidates. Banks use the installed QuizGenerator
+version and canonical registered name, for example
+`0.33.0 : cst463.cnn.output-size`. Aliases resolve to the registered name.
+The default upload behavior remains available without `--canvas-banks`.
+
+Each eligible question becomes a group drawing one question from its bank,
+with the YAML name, order, and points. The uploader reuses a matching bank
+only when its reported count meets `--bank-size`; otherwise it imports the
+missing candidates through QTI and verifies the count before linking it.
+Bank-only packages contain an object bank rather than an assessment.
+Older version banks remain available for existing quizzes.
+
+Customized definitions, patchwork questions, and existing YAML question groups
+use the existing inline upload path. Topic, tags, and PDF spacing do not
+prevent bank reuse. Question-generating options do, including explicitly
+supplied defaults. `--num-canvas` controls inline variations; `--bank-size`
+controls bank capacity independently. Candidates are sampled variations,
+not a guarantee of 100 distinct question contents.
+
+To prepare all default banks required by a YAML file without creating quizzes:
+
+```sh
+quizgen banks --yaml quiz.yaml --course-id 12345 --prod
+```
+
+This uses the currently installed code version. It skips customized definitions
+and prepares eligible members of YAML groups individually. It does not enumerate
+every registered type. Both commands support `--env` and target the test Canvas
+instance unless `--prod` is supplied. The token must permit bank listing, question
+counts, content migrations, and (for quiz uploads) quiz and group creation.
+Validate imports, bank counts, and preview/edit behavior in your Canvas instance
+before using the workflow for an assessment. New Quizzes item banks are outside
+this workflow.
+
+Run the bank and QTI regression checks with:
+
+```sh
+python -m pytest tests/test_question_banks.py tests/test_qti_export.py tests/test_canvas_ordering.py tests/test_canvas_payloads.py
+```

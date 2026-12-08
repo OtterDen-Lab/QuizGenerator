@@ -9,13 +9,11 @@ questions:
       class: cst463.attention.forward-pass
     SelfAttention:
       class: cst463.attention.self-attention
-      target_position: 2
-      causal_mask: false
     Transformer:
       class: cst463.transformer.finish-block
-      full_block: true
     Perplexity:
       class: cst463.language-model.perplexity
     QLearning:
       class: cst463.rl.q-learning
-      num_steps: 3
+
+
