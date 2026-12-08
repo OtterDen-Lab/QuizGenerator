@@ -85,6 +85,47 @@ class BNF:
       # Take all the current symbols and combine them
       return ('' if not include_spaces else ' ').join([str(s) for s in curr_symbols])
     
+    def accepts(self, value: str, include_spaces=False) -> bool:
+      """Recognize a complete string, including recursive and empty productions.
+
+      Earley states track (left side, production, position, origin). Terminals
+      are words for spaced output and characters for concatenated output.
+      """
+      tokens = value.split(" ") if include_spaces and value else list(value)
+      rules = {}
+      for symbol in self.symbols:
+        rules[symbol] = [
+          tuple(
+            token
+            for part in production.production
+            for token in (
+              [part] if part.kind == BNF.Symbol.Kind.NonTerminal
+              else [str(part)] if include_spaces else list(str(part))
+            )
+          )
+          for production in symbol.productions
+        ]
+      start = (None, (self.start_symbol,), 0, 0)
+      chart = [set() for _ in range(len(tokens) + 1)]
+      chart[0].add(start)
+      for index in range(len(chart)):
+        # Iterate to closure so nullable rules work regardless of state order.
+        changed = True
+        while changed:
+          before = len(chart[index])
+          for lhs, rhs, dot, origin in list(chart[index]):
+            if dot == len(rhs):
+              for parent, parts, offset, begin in list(chart[origin]):
+                if offset < len(parts) and parts[offset] is lhs:
+                  chart[index].add((parent, parts, offset + 1, begin))
+            elif isinstance(rhs[dot], BNF.Symbol):
+              for production in rules[rhs[dot]]:
+                chart[index].add((rhs[dot], production, 0, index))
+            elif index < len(tokens) and rhs[dot] == tokens[index]:
+              chart[index + 1].add((lhs, rhs, dot + 1, origin))
+          changed = len(chart[index]) != before
+      return (None, (self.start_symbol,), 1, 0) in chart[-1]
+
     def print(self):
       for symbol in self.symbols:
         print(symbol.get_full_str())
@@ -133,7 +174,7 @@ class BNF:
       else:
         self.production = [
           (nonterminal_symbols.get(symbol, BNF.Symbol(symbol, BNF.Symbol.Kind.Terminal, rng=rng)))
-          for symbol in production_line.split(' ')
+          for symbol in production_line.split()
         ]
       
     def __str__(self):
@@ -311,53 +352,29 @@ class ValidStringsInLanguageQuestion(LanguageQuestion):
 
     answer_options = []
 
-    good_string = cls._canonicalize_generated_string(grammar_good.generate(include_spaces))
-    answer_options.append(ca.Answer(
-      value=good_string,
-      kind=ca.Answer.CanvasAnswerKind.MULTIPLE_ANSWER,
-      correct=True
-    ))
+    answer_text_set = set()
 
-    bad_string = cls._canonicalize_generated_string(grammar_bad.generate(include_spaces))
-    answer_options.append(ca.Answer(
-      value=bad_string,
-      kind=ca.Answer.CanvasAnswerKind.MULTIPLE_ANSWER,
-      correct=False
-    ))
+    def add_option(value):
+      display = cls._canonicalize_generated_string(value)
+      if len(value) >= max_length or display in answer_text_set:
+        return
+      answer_text_set.add(display)
+      answer_options.append(ca.Answer(
+        value=display,
+        kind=ca.Answer.CanvasAnswerKind.MULTIPLE_ANSWER,
+        correct=grammar_good.accepts(value, include_spaces),
+      ))
 
-    bad_early_string = cls._canonicalize_generated_string(
-      grammar_bad.generate(include_spaces, early_exit=True)
-    )
-    answer_options.append(ca.Answer(
-      value=bad_early_string,
-      kind=ca.Answer.CanvasAnswerKind.MULTIPLE_ANSWER,
-      correct=False
-    ))
+    add_option(grammar_good.generate(include_spaces))
+    add_option(grammar_bad.generate(include_spaces))
+    add_option(grammar_bad.generate(include_spaces, early_exit=True))
 
-    answer_text_set = {a.value for a in answer_options}
     num_tries = 0
     while len(answer_options) < 10 and num_tries < cls.MAX_TRIES:
       correct = rng.choice([True, False])
-      if not correct:
-        early_exit = rng.choice([True, False])
-      else:
-        early_exit = False
-
-      generated_string = cls._canonicalize_generated_string((
-        grammar_good
-        if correct or early_exit
-        else grammar_bad
-      ).generate(include_spaces, early_exit=early_exit))
-
-      is_correct = correct and not early_exit
-
-      if len(generated_string) < max_length and generated_string not in answer_text_set:
-        answer_options.append(ca.Answer(
-          value=generated_string,
-          kind=ca.Answer.CanvasAnswerKind.MULTIPLE_ANSWER,
-          correct=is_correct
-        ))
-        answer_text_set.add(generated_string)
+      early_exit = rng.choice([True, False]) if not correct else False
+      grammar = grammar_good if correct or early_exit else grammar_bad
+      add_option(grammar.generate(include_spaces, early_exit=early_exit))
       num_tries += 1
 
     featured_answers = {
