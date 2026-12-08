@@ -284,13 +284,15 @@ def generate_command(
 
 @app.command("banks")
 def banks_command(
-    quiz_yaml: str = typer.Option(..., "--yaml", help="Quiz definition whose banks to prepare or inspect."),
+    quiz_yaml: str | None = typer.Option(None, "--yaml", help="Quiz definition whose banks to prepare or inspect."),
     course_id: int = typer.Option(..., "--course-id"),
     bank_size: int = typer.Option(100, "--bank-size", min=1),
     prod: bool = typer.Option(False, "--prod", help="Use production Canvas."),
     env: str = typer.Option("~/.env", "--env"),
     debug: bool = typer.Option(False, "--debug"),
     status: bool = typer.Option(False, "--status", help="Read-only: show which banks would be reused, created, or grown."),
+    audit: bool = typer.Option(False, "--audit", help="Read-only: audit existing quizzes for older bank references; no YAML required."),
+    json_output: Path | None = typer.Option(None, "--json-output", help="Save the audit inventory as JSON."),
 ) -> None:
     """Prepare current-version question banks without creating a quiz."""
     from QuizGenerator.qti_export import QtiExportError, QtiUploadError
@@ -300,12 +302,34 @@ def banks_command(
     )
 
     with _quizgen_error_boundary():
+        if status and audit:
+            raise QuizGenError("Choose either --status or --audit.")
+        if not audit and quiz_yaml is None:
+            raise QuizGenError("--yaml is required unless --audit is used.")
+        if audit and quiz_yaml is not None:
+            raise QuizGenError("--audit scans existing quizzes in the course; omit --yaml.")
+        if json_output is not None and not audit:
+            raise QuizGenError("--json-output requires --audit.")
         env = str(Path(env).expanduser())
         _configure_runtime(env=env, debug=debug)
         canvas = CanvasInterface(prod=prod, env_path=env)
         course = canvas.get_course(course_id=course_id)
         try:
-            if status:
+            if audit:
+                from QuizGenerator.bank_audit import (
+                    audit_question_banks,
+                    format_bank_audit,
+                )
+                report = audit_question_banks(course.course, minimum_size=bank_size)
+                typer.echo(format_bank_audit(report))
+                if json_output is not None:
+                    destination = json_output.expanduser()
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    destination.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+                    typer.echo(f"Wrote audit inventory to {destination}")
+                if not report["complete"]:
+                    raise QuizGenError("Bank audit is incomplete; see the reported errors.")
+            elif status:
                 rows = question_bank_status(quiz_yaml, course.course, size=bank_size)
                 typer.echo("Quiz\tQuestion\tAction\tCount/Required\tBank ID\tBank / Reason")
                 for row in rows:

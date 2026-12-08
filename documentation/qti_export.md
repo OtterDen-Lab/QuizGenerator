@@ -139,13 +139,63 @@ supplied. Status needs permission to read banks and counts; preparation also
 needs content migration permissions, and uploads need quiz/group creation.
 New Quizzes item banks are outside this workflow.
 
-Future work: audit which existing quizzes reference each bank ID, then use that
-inventory to plan selective updates to newer version/configuration banks.
-Updating existing quiz references is a separate workflow and is not performed
-by status, preparation, or new-quiz uploads.
+## Audit existing quizzes for older bank references
+
+```sh
+quizgen banks --audit --course-id 33852 --bank-size 100 \
+  --json-output out/bank-audit.json
+```
+
+This read-only course audit does not require a YAML file. Add `--prod` to use
+production Canvas. `--audit` and `--status` are separate modes: audit inspects
+existing quizzes; status checks the banks required by a YAML definition.
+`--json-output` is optional and is only available with `--audit`.
+
+The audit lists active course-local banks once and compares their named versions
+to the installed QuizGenerator version using numeric version ordering (including
+prereleases). If no older banks exist, it skips quiz scanning. Otherwise it streams
+the course's quiz listing and makes one groups request per quiz, without fetching
+question bodies or variations. References to unlisted banks (such as account-level
+banks) are outside this audit's scope. Unrecognized bank titles are counted and
+included in the JSON inventory, but excluded from automatic version matching.
+
+For each older-bank reference the report includes the quiz title/link and ID,
+published state, group name/ID/position, pick count, points, and original bank
+metadata. Current-version replacements must have the same registered class and
+exact configuration suffix. A missing configuration suffix means the default
+configuration; it is never matched to an explicitly configured bank.
+
+Replacement statuses are:
+
+- `available`: exactly one current-version bank has sufficient capacity.
+- `missing`: no matching current-version bank exists.
+- `undersized`: the matching bank has too few questions.
+- `ambiguous`: multiple current-version banks match; no candidate is selected.
+- `unknown_size`: the matching bank's count was not available.
+
+Capacity must meet both `--bank-size` (default 100) and the group's pick count.
+Older library versions do not necessarily mean the question content changed.
+Newer-than-installed banks are not suggested as replacements, and older banks
+with no current-version replacement are still reported when referenced.
+
+The JSON inventory has a schema version, timestamp, course and target version,
+scope, older bank inventory, reference records and replacement candidates, scan
+counts, errors, and a `complete` flag. Unreferenced older banks remain in its
+`older_banks` inventory. Permission/network failures are reported explicitly;
+a group failure does not prevent scanning other quizzes, and a later quiz-page
+failure preserves earlier results. Incomplete scans exit with code 1 after
+writing the available JSON results. Completed audits exit with code 0 even when
+older references are found. Review `complete` before treating an inventory as
+exhaustive within its stated scope.
+
+Future work: use the reviewed audit inventory to plan selective quiz updates.
+Canvas's group update endpoint does not accept a replacement bank ID, so group
+replacement and preservation of order/points/pick count need separate validation,
+including behavior for published quizzes and existing submissions. This command
+does not create banks, replace groups, or delete old banks.
 
 Run the bank and QTI regression checks with:
 
 ```sh
-python -m pytest tests/test_question_banks.py tests/test_qti_export.py tests/test_canvas_ordering.py tests/test_canvas_payloads.py
+python -m pytest tests/test_bank_audit.py tests/test_question_banks.py tests/test_qti_export.py tests/test_canvas_ordering.py tests/test_canvas_payloads.py
 ```

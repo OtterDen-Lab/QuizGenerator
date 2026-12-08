@@ -105,3 +105,42 @@ def test_banks_status_is_read_only_and_expands_env(monkeypatch):
     assert "create" in result.output
     assert '"num_steps": 5' in result.output
     assert configure.call_args.kwargs["env"] == str(Path.home() / ".env")
+
+
+def test_banks_audit_without_yaml_exports_inventory_even_when_incomplete(monkeypatch, tmp_path):
+    import json
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(typer_cli, "_configure_runtime", Mock())
+    canvas = Mock()
+    monkeypatch.setattr(typer_cli, "CanvasInterface", Mock(return_value=canvas))
+    prepare = Mock()
+    monkeypatch.setattr("QuizGenerator.question_banks.prepare_question_banks", prepare)
+    report = {"schema_version": 1, "complete": False, "course_id": 33852,
+              "errors": [{"stage": "groups", "quiz_id": 7, "message": "forbidden"}]}
+    audit = Mock(return_value=report)
+    monkeypatch.setattr("QuizGenerator.bank_audit.audit_question_banks", audit)
+    monkeypatch.setattr("QuizGenerator.bank_audit.format_bank_audit", lambda _: "Bank audit INCOMPLETE")
+    path = tmp_path / "audit.json"
+    result = CliRunner().invoke(typer_cli.app, [
+        "banks", "--audit", "--course-id", "33852", "--json-output", str(path),
+    ])
+    assert result.exit_code == 1
+    assert "INCOMPLETE" in result.output
+    assert json.loads(path.read_text()) == report
+    audit.assert_called_once_with(canvas.get_course.return_value.course, minimum_size=100)
+    prepare.assert_not_called()
+    report["complete"] = True
+    assert CliRunner().invoke(typer_cli.app, ["banks", "--audit", "--course-id", "33852"]).exit_code == 0
+
+
+def test_banks_invalid_modes_fail_before_connecting(monkeypatch):
+    from unittest.mock import Mock
+
+    connect = Mock()
+    monkeypatch.setattr(typer_cli, "CanvasInterface", connect)
+    for extra in ([], ["--audit", "--status"], ["--audit", "--yaml", "quiz.yaml"],
+                  ["--yaml", "quiz.yaml", "--json-output", "audit.json"]):
+        result = CliRunner().invoke(typer_cli.app, ["banks", "--course-id", "33852", *extra])
+        assert result.exit_code == 1, result.output
+    connect.assert_not_called()
