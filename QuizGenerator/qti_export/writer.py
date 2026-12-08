@@ -6,6 +6,7 @@ Its Classic Quiz importer requires Canvas' QTI 1.2 metadata for dropdowns.
 from __future__ import annotations
 
 import hashlib
+import html
 import random
 import tempfile
 import zipfile
@@ -85,8 +86,9 @@ class _QtiImageAssets:
 
 
 def _question_type(question: ExportedQuestion) -> str:
+  if question.answer_kind == ca.Answer.CanvasAnswerKind.MULTIPLE_ANSWER:
+    return "multiple_answers_question" if sum(correct for _, correct in question.choices) > 1 else "multiple_choice_question"
   return {
-    ca.Answer.CanvasAnswerKind.MULTIPLE_ANSWER: "multiple_choice_question",
     ca.Answer.CanvasAnswerKind.MULTIPLE_DROPDOWN: "multiple_dropdowns_question",
     ca.Answer.CanvasAnswerKind.MATCHING: "matching_question",
   }.get(question.answer_kind, "fill_in_multiple_blanks_question")
@@ -108,6 +110,24 @@ def _response(parent, response_id: str, options: list[str], correct: str) -> tup
   return response_id, correct_id
 
 
+def _choice_response(parent, choices):
+  """Use Canvas's one-response layout for single-choice and select-all items."""
+  response_id = "response1"
+  multiple = sum(correct for _, correct in choices) > 1
+  response = etree.SubElement(parent, "response_lid", ident=response_id,
+                              rcardinality="Multiple" if multiple else "Single")
+  rendering = etree.SubElement(response, "render_choice")
+  conditions = []
+  for index, (text, correct) in enumerate(choices, 1):
+    option_id = f"choice_{index}"
+    label = etree.SubElement(rendering, "response_label", ident=option_id)
+    # Canvas renders imported choices as HTML. XML escaping alone is undone
+    # by the QTI reader, exposing literal <object> etc. as browser elements.
+    _mattext(etree.SubElement(label, "material"), html.escape(text), html=True)
+    conditions.append((option_id, correct))
+  return response_id, conditions
+
+
 def _item(question: ExportedQuestion, number: int) -> etree._Element:
   item = etree.Element("item", ident=_id("item", number), title=question.title)
   metadata = etree.SubElement(etree.SubElement(item, "itemmetadata"), "qtimetadata")
@@ -117,8 +137,11 @@ def _item(question: ExportedQuestion, number: int) -> etree._Element:
   presentation = etree.SubElement(item, "presentation")
   body_html = question.body_html
   response_ids: list[tuple[str, str]] = []
+  choice_conditions = []
 
-  if question.answer_kind == ca.Answer.CanvasAnswerKind.MULTIPLE_DROPDOWN:
+  if question.answer_kind == ca.Answer.CanvasAnswerKind.MULTIPLE_ANSWER:
+    choice_response_id, choice_conditions = _choice_response(presentation, question.choices)
+  elif question.answer_kind == ca.Answer.CanvasAnswerKind.MULTIPLE_DROPDOWN:
     for index, answer in enumerate(question.answers, 1):
       blank = f"answer_{index}"
       body_html = body_html.replace(answer.key, blank)
@@ -126,22 +149,19 @@ def _item(question: ExportedQuestion, number: int) -> etree._Element:
   else:
     for index, answer in enumerate(question.answers, 1):
       response_id = f"response_answer_{index}"
-      if question.answer_kind == ca.Answer.CanvasAnswerKind.MULTIPLE_ANSWER:
-        response_ids.append(_response(presentation, response_id, _accepted_values(answer) + [str(x) for x in (answer.baffles or [])], str(answer.value)))
-      else:
-        # Answer.render_html() already wraps blank keys in square brackets.
-        # Replace that complete token so the Canvas placeholder remains
-        # [answer_N], rather than becoming [[answer_N]].
-        body_html = body_html.replace(f"[{answer.key}]", f"[answer_{index}]")
-        # Canvas resolves [answer_N] by finding this response_lid.  Without
-        # it, Canvas imports the placeholder as ordinary text.
-        accepted_values = _accepted_values(answer)
-        response_ids.append(_response(
-          presentation,
-          response_id,
-          accepted_values + [str(x) for x in (answer.baffles or [])],
-          accepted_values[0],
-        ))
+      # Answer.render_html() already wraps blank keys in square brackets.
+      # Replace that complete token so the Canvas placeholder remains
+      # [answer_N], rather than becoming [[answer_N]].
+      body_html = body_html.replace(f"[{answer.key}]", f"[answer_{index}]")
+      # Canvas resolves [answer_N] by finding this response_lid.  Without
+      # it, Canvas imports the placeholder as ordinary text.
+      accepted_values = _accepted_values(answer)
+      response_ids.append(_response(
+        presentation,
+        response_id,
+        accepted_values + [str(x) for x in (answer.baffles or [])],
+        accepted_values[0],
+      ))
   material = etree.Element("material")
   _mattext(material, body_html, html=True)
   presentation.insert(0, material)
@@ -149,6 +169,19 @@ def _item(question: ExportedQuestion, number: int) -> etree._Element:
   processing = etree.SubElement(item, "resprocessing")
   outcomes = etree.SubElement(processing, "outcomes")
   etree.SubElement(outcomes, "decvar", varname="SCORE", vartype="Decimal", minvalue="0", maxvalue="100")
+  if choice_conditions:
+    # Match Canvas's QTI exporter: select all correct choices and no wrong ones.
+    condition = etree.SubElement(processing, "respcondition", attrib={"continue": "No"})
+    conditionvar = etree.SubElement(condition, "conditionvar")
+    multiple = sum(correct for _, correct in choice_conditions) > 1
+    conjunction = etree.SubElement(conditionvar, "and") if multiple else conditionvar
+    for option_id, correct in choice_conditions:
+      if correct:
+        etree.SubElement(conjunction, "varequal", respident=choice_response_id).text = option_id
+      elif multiple:
+        excluded = etree.SubElement(conjunction, "not")
+        etree.SubElement(excluded, "varequal", respident=choice_response_id).text = option_id
+    etree.SubElement(condition, "setvar", varname="SCORE", action="Set").text = "100"
   for response_id, correct in response_ids:
     condition = etree.SubElement(processing, "respcondition")
     conditionvar = etree.SubElement(condition, "conditionvar")

@@ -2,7 +2,31 @@
 
 Use `quizgen generate --yaml quiz.yaml --qti-variations N` to write a Canvas Classic Quiz QTI 1.2 ZIP in `out/`. Canvas uses a QTI 1.2 dialect for imports; generic QTI 2.1 choice interactions are otherwise imported as Multiple Answers.
 
-The prototype supports multiple-choice, dropdown, fill-in-the-blank, and matching interactions. Fill-in-the-blank and dropdown questions use Canvas's bracket placeholders and `response_lid` answer mappings. It rejects essays and mixed interactions before producing a package.
+The exporter supports single-choice, select-all-that-apply (multiple answers), dropdown, fill-in-the-blank, and matching interactions. Fill-in-the-blank and dropdown questions use Canvas's bracket placeholders and `response_lid` answer mappings. It rejects essays and mixed interactions before producing a package.
+
+Choice options may be supplied as one answer with distractors or as separate
+answers carrying correct/incorrect flags, as in `LanguageQuestion`. Every option
+is retained, including incorrect choices. Multiple correct choices produce
+Canvas `multiple_answers_question` metadata, one response with
+`rcardinality="Multiple"`, and Canvas-style positive/negated scoring conditions.
+A single correct choice produces `multiple_choice_question` with single
+cardinality. Conflicting correctness for the same option text and choice sets
+without any correct options are rejected explicitly. This applies to both quiz
+and question-bank exports.
+
+Choice strings are exported as escaped HTML so literal grammar symbols such as
+`<object>` remain visible instead of becoming HTML elements. To generate a local
+language-question import package, including an empty-string regression example:
+
+```sh
+quizgen generate --yaml example_files/cst334_language_review.yaml --qti-variations 1 --seed 334
+```
+
+This writes `out/CST_334_Language_Question_Review-canvas-qti.zip` without uploading.
+Import it into a test course and preview the choices, including strings containing
+angle brackets. Existing imported questions are unchanged. Versioned bank reuse
+can also retain previously imported questions; verify that a replacement bank is
+freshly generated before using it.
 
 By default, each generated variation is imported as an individual Canvas question.
 Exported quizzes allow unlimited attempts by default, in both flat and grouped

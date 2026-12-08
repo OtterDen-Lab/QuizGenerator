@@ -22,6 +22,7 @@ class ExportedQuestion:
   answers: list[ca.Answer]
   answer_kind: ca.Answer.CanvasAnswerKind
   can_be_numerical: bool
+  choices: tuple[tuple[str, bool], ...] = ()
 
 
 def adapt_instance(question, instance, *, title: str, image_upload=None) -> ExportedQuestion:
@@ -46,8 +47,17 @@ def adapt_instance(question, instance, *, title: str, image_upload=None) -> Expo
       ca.Answer.CanvasAnswerKind.MATCHING,
   }:
     raise QtiCompatibilityError(f"{title}: unsupported QTI interaction: {kind.value}")
-  if kind == ca.Answer.CanvasAnswerKind.MULTIPLE_ANSWER and len(answers) != 1:
-    raise QtiCompatibilityError(f"{title}: multiple-choice export requires exactly one answer")
+  choices = {}
+  if kind == ca.Answer.CanvasAnswerKind.MULTIPLE_ANSWER:
+    for answer in answers:
+      for option in answer.get_for_canvas():
+        text = str(option["answer_text"])
+        correct = option.get("answer_weight", 0) > 0
+        if text in choices and choices[text] != correct:
+          raise QtiCompatibilityError(f"{title}: conflicting correctness for choice {text!r}")
+        choices[text] = correct
+    if not any(choices.values()):
+      raise QtiCompatibilityError(f"{title}: choice questions require at least one correct option")
   if kind == ca.Answer.CanvasAnswerKind.MATCHING and not all(
       isinstance(answer, ca.MatchingAnswer) for answer in answers
   ):
@@ -66,4 +76,5 @@ def adapt_instance(question, instance, *, title: str, image_upload=None) -> Expo
     answers=answers,
     answer_kind=kind,
     can_be_numerical=instance.can_be_numerical,
+    choices=tuple(choices.items()),
   )

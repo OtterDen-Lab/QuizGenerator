@@ -195,3 +195,92 @@ def test_qti_export_links_every_mlfq_blank_to_a_scored_response(tmp_path):
     archive_path = f"{assessment_folder}/{source}"
     assert archive_path in archive_names
     assert archive_path in manifest_files
+
+
+def test_select_all_qti_preserves_choices_and_correctness():
+  from itertools import combinations
+  from types import SimpleNamespace
+
+  import QuizGenerator.generation.contentast as ca
+  from QuizGenerator.qti_export.adapter import adapt_instance
+  from QuizGenerator.qti_export.writer import _item
+
+  answers = [ca.Answer("alpha", kind=ca.Answer.CanvasAnswerKind.MULTIPLE_ANSWER),
+             ca.Answer("beta", kind=ca.Answer.CanvasAnswerKind.MULTIPLE_ANSWER, correct=False),
+             ca.Answer("gamma", kind=ca.Answer.CanvasAnswerKind.MULTIPLE_ANSWER)]
+  instance = SimpleNamespace(answers=answers, body=ca.Paragraph(["Select all valid strings"]),
+                             explanation=ca.Paragraph(["Feedback"]), value=2, can_be_numerical=False)
+  exported = adapt_instance(None, instance, title="Select all")
+  item = _item(exported, 1)
+  assert item.xpath('.//qtimetadatafield[fieldlabel="question_type"]/fieldentry/text()') == ["multiple_answers_question"]
+  assert item.xpath('.//response_lid/@rcardinality') == ["Multiple"]
+  assert item.xpath('.//response_label/material/mattext/text()') == ["alpha", "beta", "gamma"]
+  conditions = item.find("resprocessing/respcondition/conditionvar/and")
+  assert conditions is not None
+  def evaluate(node, selected):
+    if node.tag == "and":
+      return all(evaluate(child, selected) for child in node)
+    if node.tag == "not":
+      return not evaluate(node[0], selected)
+    assert node.tag == "varequal"
+    return node.text in selected
+  for size in range(4):
+    for subset in combinations(["choice_1", "choice_2", "choice_3"], size):
+      assert evaluate(conditions, set(subset)) == (set(subset) == {"choice_1", "choice_3"})
+  assert item.find("itemfeedback") is not None
+
+
+def test_single_choice_with_baffles_keeps_wrong_options():
+  from types import SimpleNamespace
+
+  import QuizGenerator.generation.contentast as ca
+  from QuizGenerator.qti_export.adapter import adapt_instance
+  from QuizGenerator.qti_export.writer import _item
+
+  answer = ca.Answer.multiple_choice("unused", "correct", baffles=["wrong one", "wrong two"])
+  instance = SimpleNamespace(answers=[answer], body=ca.Paragraph(["Pick one"]),
+                             explanation=ca.Paragraph([]), value=1, can_be_numerical=False)
+  item = _item(adapt_instance(None, instance, title="Single"), 1)
+  assert item.xpath('.//qtimetadatafield[fieldlabel="question_type"]/fieldentry/text()') == ["multiple_choice_question"]
+  assert item.xpath('.//response_lid/@rcardinality') == ["Single"]
+  assert item.xpath('.//response_label/material/mattext/text()') == ["correct", "wrong one", "wrong two"]
+  assert item.xpath('.//resprocessing/respcondition/conditionvar/varequal/text()') == ["choice_1"]
+
+
+def test_language_question_exports_select_all_bank(tmp_path):
+  import QuizGenerator.generation.contentast as ca
+  from QuizGenerator.qti_export.adapter import adapt_instance
+
+  quiz = Quiz.from_exam_dicts([{
+    "name": "Language bank", "questions": {1: {"Language": {
+      "class": "LanguageQuestion", "num_answer_options": 15,
+    }}},
+  }])[0]
+  source = quiz.questions[0]
+  expected = adapt_instance(source, source.instantiate(rng_seed=10), title="Language")
+  assert expected.answer_kind == ca.Answer.CanvasAnswerKind.MULTIPLE_ANSWER
+  assert sum(correct for _, correct in expected.choices) > 1
+  assert any(not correct for _, correct in expected.choices)
+  package = export_qti_package(quiz, variations=2, output_path=tmp_path / "language.zip",
+                               bank_only=True, bank_title="0.34.1 : languagequestion : num_answer_options=15")
+  with zipfile.ZipFile(package) as archive:
+    name = next(n for n in archive.namelist() if n.endswith(".xml") and n != "imsmanifest.xml")
+    root = etree.fromstring(archive.read(name))
+  assert len(root.xpath('//*[local-name()="objectbank"]/*[local-name()="item"]')) == 2
+  assert root.xpath('//*[local-name()="response_lid"]/@rcardinality') == ["Multiple", "Multiple"]
+
+
+@pytest.mark.parametrize("options,message", [
+  ([("wrong", False)], "at least one correct"),
+  ([("same", True), ("same", False)], "conflicting correctness"),
+])
+def test_invalid_choice_sets_fail_clearly(options, message):
+  from types import SimpleNamespace
+
+  import QuizGenerator.generation.contentast as ca
+  from QuizGenerator.qti_export.adapter import QtiCompatibilityError, adapt_instance
+
+  instance = SimpleNamespace(answers=[ca.Answer(text, correct=correct,
+    kind=ca.Answer.CanvasAnswerKind.MULTIPLE_ANSWER) for text, correct in options])
+  with pytest.raises(QtiCompatibilityError, match=message):
+    adapt_instance(None, instance, title="Invalid choices")
