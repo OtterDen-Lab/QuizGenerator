@@ -27,6 +27,11 @@ def test_qti_export_writes_deterministic_flat_package(tmp_path):
     assessment = etree.fromstring(archive.read(item_name))
     assert len(assessment.xpath('//*[local-name()="item"]')) == 2
     assert not assessment.xpath('//*[local-name()="selection_number"]')
+    assert assessment.xpath(
+      '//*[local-name()="assessment"]/*[local-name()="qtimetadata"]/'
+      '*[local-name()="qtimetadatafield" and *[local-name()="fieldlabel" and text()="cc_maxattempts"]]/'
+      '*[local-name()="fieldentry"]/text()'
+    ) == ["unlimited"]
     first_items = [archive.read(item_name)]
   with zipfile.ZipFile(second) as archive:
     item_name = next(name for name in archive.namelist() if name.endswith(".xml") and name != "imsmanifest.xml")
@@ -34,7 +39,8 @@ def test_qti_export_writes_deterministic_flat_package(tmp_path):
   assert first_items == second_items
 
 
-def test_qti_grouped_variations_preserve_groups_points_and_candidates(tmp_path):
+@pytest.mark.parametrize("pick_count", [1, 3])
+def test_qti_grouped_variations_preserve_groups_points_and_candidates(tmp_path, pick_count):
   QuestionRegistry.load_premade_questions()
   quiz = Quiz.from_exam_dicts([{
     "name": "Two groups",
@@ -48,6 +54,7 @@ def test_qti_grouped_variations_preserve_groups_points_and_candidates(tmp_path):
     package = export_qti_package(
       quiz, variations=3, group_variations=True,
       output_path=tmp_path / filename, base_seed=123,
+      **({"pick_count": pick_count} if pick_count != 1 else {}),
     )
     with zipfile.ZipFile(package) as archive:
       path = next(n for n in archive.namelist() if n.endswith(".xml") and n != "imsmanifest.xml")
@@ -55,13 +62,17 @@ def test_qti_grouped_variations_preserve_groups_points_and_candidates(tmp_path):
   assert documents[0] == documents[1]
   document = etree.fromstring(documents[0])
   ns = {"q": "http://www.imsglobal.org/xsd/ims_qtiasiv1p2"}
+  assert document.xpath(
+    'q:assessment/q:qtimetadata/q:qtimetadatafield[q:fieldlabel="cc_maxattempts"]/q:fieldentry/text()',
+    namespaces=ns,
+  ) == ["unlimited"]
   root = document.find("q:assessment/q:section", ns)
   assert len(root.findall("q:item", ns)) == 0
   groups = root.findall("q:section", ns)
   assert [g.get("title") for g in groups] == ["First", "Second"]
   for group, points in zip(groups, (1, 2)):
     selection = group.find("q:selection_ordering/q:selection", ns)
-    assert selection.find("q:selection_number", ns).text == "1"
+    assert selection.find("q:selection_number", ns).text == str(pick_count)
     assert float(selection.find("q:selection_extension/q:points_per_item", ns).text) == points
     items = group.findall("q:item", ns)
     assert len(items) == 3
@@ -78,6 +89,18 @@ def test_grouped_qti_rejects_existing_yaml_groups_in_prototype(tmp_path):
   quiz.questions = [QuestionGroup(quiz.questions, pick_once=False)]
   with pytest.raises(QtiExportError, match="standalone question definitions"):
     export_qti_package(quiz, variations=3, group_variations=True, output_path=tmp_path / "invalid.zip")
+
+
+@pytest.mark.parametrize("grouped,pick_count,message", [
+  (True, 0, "positive integer"),
+  (True, 1.5, "positive integer"),
+  (True, 4, "cannot exceed"),
+  (False, 3, "requires grouped"),
+])
+def test_qti_export_rejects_invalid_pick_counts(tmp_path, grouped, pick_count, message):
+  with pytest.raises(QtiExportError, match=message):
+    export_qti_package(_quiz(), variations=3, group_variations=grouped,
+                       pick_count=pick_count, output_path=tmp_path / "invalid.zip")
 
 
 def test_qti_export_supports_canvas_dropdown_answers(tmp_path):

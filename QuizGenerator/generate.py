@@ -1199,6 +1199,14 @@ def generate_quiz(
       except QtiExportError as exc:
         raise QuizGenError(str(exc)) from exc
       log.info("Wrote Canvas QTI package to %s", package)
+      if qti_group_variations:
+        log.info(
+          "Grouped QTI: %s groups × %s picks = %s questions per attempt, %s points total.",
+          len(quiz.questions),
+          qti_pick_count,
+          len(quiz.questions) * qti_pick_count,
+          sum(question.points_value for question in quiz.questions) * qti_pick_count,
+        )
       if qti_upload:
         try:
           canvas_interface = CanvasInterface(prod=use_prod, env_path=env_path)

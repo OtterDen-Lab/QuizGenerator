@@ -5,12 +5,16 @@ Use `quizgen generate --yaml quiz.yaml --qti-variations N` to write a Canvas Cla
 The prototype supports multiple-choice, dropdown, fill-in-the-blank, and matching interactions. Fill-in-the-blank and dropdown questions use Canvas's bracket placeholders and `response_lid` answer mappings. It rejects essays and mixed interactions before producing a package.
 
 By default, each generated variation is imported as an individual Canvas question.
+Exported quizzes allow unlimited attempts by default, in both flat and grouped
+mode (`cc_maxattempts` is `unlimited`). Regenerate and import a package to apply
+this setting; existing Canvas quizzes are not modified automatically.
 Verify the resulting package in the target Canvas instance before using it for an assessment.
 
-## Experimental pick-one variation groups
+## Experimental variation groups
 
 Add `--qti-group-variations` to put each question definition's candidates into
-one named group that selects one candidate. This follows the nested section,
+one named group that selects one candidate by default. Use `--qti-pick-count K`
+to select K candidates per group. This follows the nested section,
 `selection_number`, and `selection_extension/points_per_item` structure in
 [Canvas's own QTI exporter](https://github.com/instructure/canvas-lms/blob/master/lib/cc/qti/qti_generator.rb#L346-L380).
 It targets Classic Quizzes; successful import on your Canvas instance still
@@ -39,7 +43,23 @@ Check the groups' selection counts and points in the editor. Preview the quiz
 to confirm it presents two questions, and inspect feedback and scoring. Multiple
 previews can select the same candidates by chance.
 
-The prototype supports one pick-one group per standalone question definition.
-Existing YAML question groups are explicitly rejected in this mode; arbitrary
-pick counts and nested selection semantics are future work. Variations are
+To select three of ten variations per topic quiz:
+
+```sh
+uv run quizgen generate --allow-generator \
+  --yaml example_files/cst463.yaml \
+  --qti-variations 10 --qti-group-variations --qti-pick-count 3 \
+  --qti-upload --course-id 33852 --prod
+```
+
+`--qti-pick-count` defaults to 1 and must be between 1 and the number of
+variations. Non-default pick counts require `--qti-group-variations`.
+The same count applies to every generated group. Point values remain per
+selected question: selecting three 2-point candidates makes that group worth
+6 points. In a combined five-topic quiz, picking three per group presents
+15 questions; in `cst463.yaml` each separately named quiz presents three.
+
+The prototype supports one selection group per standalone question definition.
+Existing YAML question groups are explicitly rejected in this mode; per-group
+pick-count overrides and nested selection semantics are future work. Variations are
 seeded samples, not guaranteed to have distinct numeric values.

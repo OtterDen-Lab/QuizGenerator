@@ -234,7 +234,7 @@ def export_qti_package(
     document = etree.Element("questestinterop", nsmap={None: QTI})
     assessment = etree.SubElement(document, "assessment", ident=assessment_id, title=assessment_title)
     qtimetadata = etree.SubElement(assessment, "qtimetadata")
-    _metadata(qtimetadata, "cc_maxattempts", "1")
+    _metadata(qtimetadata, "cc_maxattempts", "unlimited")
     section = etree.SubElement(assessment, "section", ident="root_section")
     if group_variations:
       number = 0

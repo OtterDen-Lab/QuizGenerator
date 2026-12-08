@@ -33,7 +33,10 @@ def test_typer_generate_command_invokes_core_functions(monkeypatch):
     monkeypatch.setattr(typer_cli, "generate_quiz", _fake_generate_quiz)
 
     runner = CliRunner()
-    result = runner.invoke(typer_cli.app, ["generate", "--yaml", "quiz.yaml", "--num-pdfs", "2"])
+    result = runner.invoke(typer_cli.app, [
+        "generate", "--yaml", "quiz.yaml", "--num-pdfs", "2",
+        "--qti-variations", "10", "--qti-group-variations", "--qti-pick-count", "3",
+    ])
 
     assert result.exit_code == 0
     assert captured["args"] == ("quiz.yaml",)
@@ -42,6 +45,9 @@ def test_typer_generate_command_invokes_core_functions(monkeypatch):
     assert captured["kwargs"]["num_pdfs"] == 2
     assert captured["kwargs"]["consistent_pages"] is True
     assert captured["kwargs"]["use_typst"] is True
+    assert captured["kwargs"]["qti_variations"] == 10
+    assert captured["kwargs"]["qti_group_variations"] is True
+    assert captured["kwargs"]["qti_pick_count"] == 3
 
 
 def test_typer_handles_quizgen_error(monkeypatch):
