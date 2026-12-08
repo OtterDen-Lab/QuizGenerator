@@ -181,6 +181,7 @@ def export_qti_package(
     pick_count: int = 1,
     bank_only: bool = False,
     bank_title: str | None = None,
+    bank_migration_id: str | None = None,
 ) -> Path:
   """Write a Canvas Classic Quiz-compatible QTI 1.2 package."""
   if variations < 1:
@@ -237,10 +238,9 @@ def export_qti_package(
       raise QtiExportError(str(exc)) from exc
     document = etree.Element("questestinterop", nsmap={None: QTI})
     if bank_only:
-      section = etree.SubElement(document, "objectbank", ident=assessment_id)
-      # Leave the title unspecified when importing into an existing bank:
-      # Canvas's migration question_bank_id applies to unassigned questions.
+      section = document
       if bank_title is not None:
+        section = etree.SubElement(document, "objectbank", ident=bank_migration_id or assessment_id)
         _metadata(etree.SubElement(section, "qtimetadata"), "bank_title", bank_title)
     else:
       assessment = etree.SubElement(document, "assessment", ident=assessment_id, title=assessment_title)

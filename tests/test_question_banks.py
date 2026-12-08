@@ -76,12 +76,16 @@ def test_bank_only_qti_has_no_assessment(tmp_path):
   package = export_qti_package(
     Quiz("0.33.0 : functionevaluation", [question()], False),
     variations=2, output_path=tmp_path / "bank.zip", bank_only=True,
+    bank_title="0.33.0 : functionevaluation",
   )
   with zipfile.ZipFile(package) as archive:
     path = next(n for n in archive.namelist() if n.endswith(".xml") and n != "imsmanifest.xml")
     document = etree.fromstring(archive.read(path))
   assert not document.xpath('//*[local-name()="assessment"]')
   assert len(document.xpath('//*[local-name()="objectbank"]/*[local-name()="item"]')) == 2
+  assert document.xpath('//*[local-name()="qtimetadatafield"]'
+                        '[*[local-name()="fieldlabel"]="bank_title"]/'
+                        '*[local-name()="fieldentry"]/text()') == ["0.33.0 : functionevaluation"]
 
 
 def test_upload_links_default_and_keeps_patchwork_inline(manager, monkeypatch):
@@ -116,3 +120,41 @@ def test_definitive_cst_name_is_preserved():
     "name": "CNN", "questions": {1: {"Output": {"class": "cst463.cnn.output-size"}}},
   }])[0]
   assert bank_class_name(quiz.questions[0]) == "cst463.cnn.output-size"
+
+
+def test_top_up_uses_canvas_target_alias_and_reuses_grown_bank(manager, monkeypatch, tmp_path):
+  original = bank(2)
+  manager.size = 3
+  manager._list = Mock(side_effect=[[original.copy()], [bank(3)]])
+  quiz = Quiz(original["title"], [question()], False)
+  initial = export_qti_package(
+    quiz, variations=2, base_seed=0, output_path=tmp_path / "initial.zip",
+    bank_only=True, bank_title=original["title"],
+  )
+
+  def read_document(package):
+    with zipfile.ZipFile(package) as archive:
+      path = next(n for n in archive.namelist() if n.endswith(".xml") and n != "imsmanifest.xml")
+      return etree.fromstring(archive.read(path))
+
+  initial_ids = set(read_document(initial).xpath('//*[local-name()="item"]/@ident'))
+
+  def import_into_selected_bank(course, package, *, settings):
+    assert settings == {"question_bank_id": original["id"]}
+    document = read_document(package)
+    assert not document.xpath('//*[local-name()="assessment"]')
+    objectbank = document.find("{*}objectbank")
+    # Canvas inserts this alias into bank_map for settings[question_bank_id].
+    # Other identifiers (including absent identities rewritten by QuizImporter)
+    # would create a different bank instead of growing the selected one.
+    bank_map = {"i436632b736869be04fc222950b0f76d0": original["id"]}
+    assert bank_map.get(objectbank.get("ident")) == settings["question_bank_id"]
+    items = objectbank.findall("{*}item")
+    assert len(items) == 1
+    assert initial_ids.isdisjoint(item.get("ident") for item in items)
+
+  upload = Mock(side_effect=import_into_selected_bank)
+  monkeypatch.setattr("QuizGenerator.question_banks.upload_qti_package", upload)
+  assert manager.ensure(question()) == original["id"]
+  assert manager.ensure(question()) == original["id"]
+  upload.assert_called_once()

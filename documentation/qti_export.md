@@ -82,7 +82,10 @@ Each eligible question becomes a group drawing one question from its bank,
 with the YAML name, order, and points. The uploader reuses a matching bank
 only when its reported count meets `--bank-size`; otherwise it imports the
 missing candidates through QTI and verifies the count before linking it.
-Bank-only packages contain an object bank rather than an assessment.
+New-bank packages contain a named object bank rather than an assessment.
+Top-up packages target the existing bank ID and use Canvas's default-bank
+migration alias as their object-bank identifier. This keeps Canvas's quiz
+preprocessing from assigning the questions to a separate bank.
 Older version banks remain available for existing quizzes.
 
 Customized definitions, patchwork questions, and existing YAML question groups

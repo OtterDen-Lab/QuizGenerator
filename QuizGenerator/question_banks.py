@@ -1,6 +1,7 @@
 """Versioned, course-local Classic Quiz banks for default premade questions."""
 from __future__ import annotations
 
+import hashlib
 import logging
 import tempfile
 from importlib.metadata import version
@@ -92,7 +93,13 @@ class QuestionBanks:
       package = export_qti_package(
         bank_quiz, variations=self.size - count, base_seed=count,
         output_path=Path(temporary) / "bank.zip", bank_only=True,
-        bank_title=title if existing is None else None,
+        bank_title=title,
+        # AssessmentQuestionImporter maps this alias to question_bank_id.
+        # Match CC::CCHelper.create_key(title, "assessment_question_bank").
+        bank_migration_id=(
+          "i" + hashlib.md5(("assessment_question_bank" + title).encode()).hexdigest()
+          if existing else None
+        ),
       )
       upload_qti_package(self.course, package, settings=settings)
     self._banks = self._list()
@@ -100,7 +107,12 @@ class QuestionBanks:
                   and bank.get("assessment_question_count", 0) >= self.size
                   and (existing is None or bank["id"] == existing["id"])]
     if len(sufficient) != 1:
-      raise QtiUploadError(f"Import did not produce one verified bank {title!r} with at least {self.size} questions")
+      observed = [f"id={bank['id']}: {bank.get('assessment_question_count', 'unknown')} questions"
+                  for bank in self._banks if bank["title"] == title]
+      raise QtiUploadError(
+        f"Import did not produce one verified bank {title!r} with at least {self.size} questions. "
+        f"Observed: {', '.join(observed) or 'no matching banks'}"
+      )
     return sufficient[0]["id"]
 
 
