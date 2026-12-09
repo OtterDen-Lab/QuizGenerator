@@ -26,7 +26,10 @@ def bank(count=100, bank_id=10):
 @pytest.fixture
 def manager(monkeypatch):
   monkeypatch.setattr("QuizGenerator.question_banks.version", lambda _: "0.33.0")
-  return QuestionBanks(Mock(id=3))
+  course = Mock(id=3)
+  course._requester.base_url = "https://canvas.example/api/v1/"
+  course._requester.request.return_value.links = {}
+  return QuestionBanks(course)
 
 
 def test_default_identity_and_customization():
@@ -108,8 +111,8 @@ def test_upload_links_default_and_keeps_patchwork_inline(manager, monkeypatch):
 def test_course_listing_follows_pagination(manager):
   first_page = [bank(bank_id=i) for i in range(100)]
   manager.course._requester.request.side_effect = [
-    Mock(json=Mock(return_value=first_page)),
-    Mock(json=Mock(return_value=[bank(bank_id=101)])),
+    Mock(json=Mock(return_value=first_page), links={"next": {"url": "https://canvas.example/api/v1/question_banks?page=2"}}),
+    Mock(json=Mock(return_value=[bank(bank_id=101)]), links={}),
   ]
   assert len(manager._list()) == 101
   assert manager.course._requester.request.call_count == 2
@@ -267,3 +270,48 @@ def test_long_configuration_names_fall_back_without_canvas_calls(manager):
   assert plan["action"] == "inline"
   assert "255 characters" in plan["reason"]
   manager.course._requester.request.assert_not_called()
+
+
+@pytest.mark.parametrize("count", [100, 125, 300])
+def test_unpaginated_bank_listing_stops_without_next_link(manager, count, caplog):
+  manager.course._requester.request.return_value.json.return_value = [bank(bank_id=i) for i in range(count)]
+  with caplog.at_level("INFO"):
+    assert len(manager._list()) == count
+  manager.course._requester.request.assert_called_once()
+  assert f"Finished listing {count} active question banks" in caplog.text
+
+
+def test_small_pages_follow_server_next_link(manager):
+  url = "https://canvas.example/api/v1/question_banks?context_type=Course&context_id=3&page=opaque"
+  manager.course._requester.request.side_effect = [
+    Mock(json=Mock(return_value=[bank(bank_id=1)]), links={"next": {"url": url}}),
+    Mock(json=Mock(return_value=[bank(bank_id=2)]), links={}),
+  ]
+  assert [b["id"] for b in manager._list()] == [1, 2]
+  assert manager.course._requester.request.call_args.args == ("GET",)
+  assert manager.course._requester.request.call_args.kwargs == {"_url": url}
+
+
+def test_repeated_page_fails_instead_of_looping(manager):
+  response = Mock(json=Mock(return_value=[bank()]), links={"next": {"url": "?page=2"}})
+  manager.course._requester.request.return_value = response
+  with pytest.raises(QtiUploadError, match="without progress"):
+    manager._list()
+  assert manager.course._requester.request.call_count == 2
+
+
+def test_repeated_next_link_fails_even_if_bank_ids_change(manager):
+  manager.course._requester.request.side_effect = [
+    Mock(json=Mock(return_value=[bank(bank_id=1)]), links={"next": {"url": "?page=2"}}),
+    Mock(json=Mock(return_value=[bank(bank_id=2)]), links={"next": {"url": "?page=2"}}),
+  ]
+  with pytest.raises(QtiUploadError, match="next-page link"):
+    manager._list()
+
+
+def test_pagination_does_not_forward_credentials_to_another_host(manager):
+  manager.course._requester.request.return_value.links = {"next": {"url": "https://other.example/api/v1/question_banks?page=2"}}
+  manager.course._requester.request.return_value.json.return_value = [bank()]
+  with pytest.raises(QtiUploadError, match="unexpected destination"):
+    manager._list()
+  manager.course._requester.request.assert_called_once()

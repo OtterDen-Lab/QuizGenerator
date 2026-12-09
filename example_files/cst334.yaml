@@ -13,7 +13,7 @@
 # candidates and --bank-size 100 for versioned banks; these are independent sizes.
 # See documentation/cst334_practice.md for usage and setup coverage.
 
-name: (Ungraded) CST334 Bits and Bytes Practice
+name: (Ungraded)  Bits and Bytes Practice
 practice: true
 questions:
   1:
@@ -26,7 +26,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 Hex and Binary Practice
+name: (Ungraded)  Hex and Binary Practice
 practice: true
 questions:
   1:
@@ -39,7 +39,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 Average Memory Access Time Practice
+name: (Ungraded)  Average Memory Access Time Practice
 practice: true
 questions:
   1:
@@ -52,7 +52,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 Virtual Address Parts Practice
+name: (Ungraded)  Virtual Address Parts Practice
 practice: true
 questions:
   1:
@@ -65,7 +65,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 Caching - Mixed Policies Practice
+name: (Ungraded)  Caching - Mixed Policies Practice
 practice: true
 questions:
   1:
@@ -78,7 +78,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 Caching - FIFO Practice
+name: (Ungraded)  Caching - FIFO Practice
 practice: true
 questions:
   1:
@@ -92,7 +92,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 Caching - LRU Practice
+name: (Ungraded)  Caching - LRU Practice
 practice: true
 questions:
   1:
@@ -106,7 +106,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 Caching - Belady (Optimal) Practice
+name: (Ungraded)  Caching - Belady (Optimal) Practice
 practice: true
 questions:
   1:
@@ -120,7 +120,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 Base and Bounds Practice
+name: (Ungraded)  Base and Bounds Practice
 practice: true
 questions:
   1:
@@ -133,7 +133,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 Segmentation Practice
+name: (Ungraded)  Segmentation Practice
 practice: true
 questions:
   1:
@@ -146,7 +146,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 Paging Practice
+name: (Ungraded)  Paging Practice
 practice: true
 questions:
   1:
@@ -159,7 +159,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 Hierarchical Paging Practice
+name: (Ungraded)  Hierarchical Paging Practice
 practice: true
 questions:
   1:
@@ -172,7 +172,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 Scheduling - Mixed Policies Practice
+name: (Ungraded)  Scheduling - Mixed Policies Practice
 practice: true
 questions:
   1:
@@ -185,7 +185,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 Scheduling - FIFO Practice
+name: (Ungraded)  Scheduling - FIFO Practice
 practice: true
 questions:
   1:
@@ -199,7 +199,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 Scheduling - Shortest Job First (SJF) Practice
+name: (Ungraded)  Scheduling - Shortest Job First (SJF) Practice
 practice: true
 questions:
   1:
@@ -213,7 +213,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 Scheduling - Shortest Time Remaining (STCF) Practice
+name: (Ungraded)  Scheduling - Shortest Time Remaining (STCF) Practice
 practice: true
 questions:
   1:
@@ -227,7 +227,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 Scheduling - Round Robin Practice
+name: (Ungraded)  Scheduling - Round Robin Practice
 practice: true
 questions:
   1:
@@ -241,7 +241,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 Multilevel Feedback Queue (MLFQ) Practice
+name: (Ungraded)  Multilevel Feedback Queue (MLFQ) Practice
 practice: true
 questions:
   1:
@@ -254,7 +254,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 Hard Drive Access Time Practice
+name: (Ungraded)  Hard Drive Access Time Practice
 practice: true
 questions:
   1:
@@ -267,7 +267,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 INode Accesses Practice
+name: (Ungraded)  INode Accesses Practice
 practice: true
 questions:
   1:
@@ -280,7 +280,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 VSFS States - 3 Steps Practice
+name: (Ungraded)  VSFS States - 3 Steps Practice
 practice: true
 questions:
   1:
@@ -294,7 +294,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 VSFS States - 4 Steps Practice
+name: (Ungraded)  VSFS States - 4 Steps Practice
 practice: true
 questions:
   1:
@@ -308,7 +308,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 VSFS States - 5 Steps Practice
+name: (Ungraded)  VSFS States - 5 Steps Practice
 practice: true
 questions:
   1:
@@ -322,7 +322,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 VSFS States - 6 Steps Practice
+name: (Ungraded)  VSFS States - 6 Steps Practice
 practice: true
 questions:
   1:
@@ -336,7 +336,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 Language Questions Practice
+name: (Ungraded)  Language Questions Practice
 practice: true
 questions:
   1:
@@ -349,7 +349,7 @@ questions:
 
 ---
 
-name: (Ungraded) CST334 All Questions
+name: (Ungraded)  All Questions
 practice: true
 questions:
   1:

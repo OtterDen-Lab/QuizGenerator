@@ -7,6 +7,7 @@ import logging
 import tempfile
 from importlib.metadata import version
 from pathlib import Path
+from urllib.parse import urljoin, urlsplit
 
 from canvasapi.util import combine_kwargs
 
@@ -107,15 +108,44 @@ class QuestionBanks:
   def _list(self):
     banks = []
     page = 1
+    seen_ids = set()
+    seen_links = set()
+    endpoint = urljoin(self.course._requester.base_url, "question_banks")
+    next_url = None
+    log.info("Listing Canvas question banks for course %s", self.course.id)
     while True:
-      batch = self.course._requester.request(
-        "GET", "question_banks",
-        _kwargs=combine_kwargs(context_type="Course", context_id=self.course.id,
-                               include_question_count=True, per_page=100, page=page),
-      ).json()
-      banks.extend(bank for bank in batch if bank.get("workflow_state") == "active")
-      if len(batch) < 100:
+      log.info("Fetching question bank page %s (%s active banks collected)", page, len(banks))
+      if next_url is None:
+        response = self.course._requester.request(
+          "GET", "question_banks",
+          _kwargs=combine_kwargs(context_type="Course", context_id=self.course.id,
+                                 include_question_count=True, per_page=100),
+        )
+      else:
+        response = self.course._requester.request("GET", _url=next_url)
+      batch = response.json()
+      if not isinstance(batch, list):
+        raise QtiUploadError("Canvas question bank listing returned a non-list response")
+      ids = {bank["id"] for bank in batch}
+      if batch and not ids - seen_ids:
+        raise QtiUploadError(f"Canvas question bank pagination repeated banks without progress on page {page}")
+      banks.extend(bank for bank in batch
+                   if bank["id"] not in seen_ids and bank.get("workflow_state") == "active")
+      seen_ids.update(ids)
+      log.info("Received %s banks on page %s; %s active banks collected", len(batch), page, len(banks))
+      # Response size is not a pagination signal: some Canvas deployments
+      # return the entire bank list and ignore page/per_page parameters.
+      link = response.links.get("next")
+      if not link:
+        log.info("Finished listing %s active question banks", len(banks))
         return banks
+      next_url = urljoin(endpoint, link["url"])
+      expected, actual = urlsplit(endpoint), urlsplit(next_url)
+      if (actual.scheme, actual.netloc, actual.path) != (expected.scheme, expected.netloc, expected.path):
+        raise QtiUploadError("Canvas question bank pagination returned an unexpected destination")
+      if next_url in seen_links:
+        raise QtiUploadError("Canvas question bank pagination repeated a next-page link")
+      seen_links.add(next_url)
       page += 1
 
   def inspect(self, question) -> dict:

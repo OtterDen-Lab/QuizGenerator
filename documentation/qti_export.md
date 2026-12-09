@@ -112,6 +112,13 @@ migration alias as their object-bank identifier. This keeps Canvas's quiz
 preprocessing from assigning the questions to a separate bank.
 Older version banks remain available for existing quizzes.
 
+Bank discovery follows Canvas's `Link: rel="next"` pagination header rather than
+inferring more pages from the number of banks returned. Some Canvas deployments
+return the entire list, including more than 100 banks, without paginating it.
+The log shows each page fetch and the number of active banks collected. Repeated
+pages or next-page links stop with an explicit error instead of looping. You can
+check bank discovery without creating quizzes using `quizgen banks --status`.
+
 Configured definitions use a separate bank named
 `VERSION : REGISTERED-NAME : key=value,key=value`. For example, a Q-learning
 question with `num_steps: 5` uses a different bank from the default question or
@@ -163,70 +170,82 @@ supplied. Status needs permission to read banks and counts; preparation also
 needs content migration permissions, and uploads need quiz/group creation.
 New Quizzes item banks are outside this workflow.
 
-## Audit existing quizzes for older bank references
+## Audit all course question banks
 
 ```sh
-quizgen banks --audit --course-id 33852 --bank-size 100 \
+quizgen banks --audit --course-id 34426 --prod \
   --json-output out/bank-audit.json
 ```
 
-This read-only course audit does not require a YAML file. Add `--prod` to use
-production Canvas. `--audit` and `--status` are separate modes: audit inspects
-existing quizzes; status checks the banks required by a YAML definition.
-`--json-output` is optional and is only available with `--audit`.
+This read-only audit inventories every active course-local bank, including
+unmanaged banks, current/newer-version banks, and banks with no observed uses.
+No YAML file is required. `--status` continues to check the bank readiness of a
+YAML definition; `--audit` checks the course's existing banks and quizzes.
 
-The audit lists active course-local banks once and compares their named versions
-to the installed QuizGenerator version using numeric version ordering (including
-prereleases). If no older banks exist, it skips quiz scanning. Otherwise it streams
-the course's quiz listing and makes one groups request per quiz, without fetching
-question bodies or variations. References to unlisted banks (such as account-level
-banks) are outside this audit's scope. Unrecognized bank titles are counted and
-included in the JSON inventory, but excluded from automatic version matching.
+The Rich table has these columns:
 
-The terminal report uses two Rich tables: an older-bank summary (version,
-class/configuration, question count, distinct quiz count, and replacement status),
-followed by a quiz/group usage table with old/new bank IDs, publication state,
-pick counts, points, and status. Multiple groups in one quiz count as one quiz
-in the bank summary. Unreferenced older banks remain visible as not assessed.
-Full referenced-bank names, candidate capacities, and deduplicated quiz links
-appear below the tables so narrow terminals do not lose important details.
-Incomplete audits label usage counts as observations rather than confirmed
-absence of use. JSON export retains the complete structured inventory.
+| Column | Meaning |
+| --- | --- |
+| Question bank name | Full Canvas bank title and ID |
+| Uses | Number of observed quiz-group references, including multiple groups within one quiz |
+| Managed | Whether the title follows our version/class/configuration naming convention |
+| Can roll forward | Whether a unique current-version bank with matching class/configuration and sufficient capacity exists |
+| Referenced quizzes | Distinct quiz names and IDs using the bank |
+| Safely delete? | No for referenced banks; Unknown if the scan is incomplete; Candidate* if no local references were found |
 
-For each older-bank reference the report includes the quiz title/link and ID,
-published state, group name/ID/position, pick count, points, and original bank
-metadata. Current-version replacements must have the same registered class and
-exact configuration suffix. A missing configuration suffix means the default
-configuration; it is never matched to an explicitly configured bank.
+Management is inferred from names, not proven ownership. Roll-forward candidates
+must match the exact class/configuration suffix. Required capacity is the maximum
+of `--bank-size` (default 100) and all observed pick counts for the source bank.
+Missing, ambiguous, undersized, and unknown-size targets are reported. Current
+and newer banks are not rolled backward. Unreferenced older banks are assessed
+too. Older library versions do not necessarily mean question content changed.
 
-Replacement statuses are:
+The audit lists banks once, then streams all local Classic Quizzes and makes one
+groups request per quiz. It scans even when no older or managed banks exist,
+because current and unmanaged banks may still be in use. Question bodies and
+variations are not downloaded. After the inventory, a **Quiz update review**
+section groups older managed-bank references by quiz. Each quiz has its own
+link and a table of affected groups, current banks, proposed banks/capacities,
+and review status. Available replacements are labeled "Ready for review";
+missing, undersized, ambiguous, or unknown-size targets show explicit blockers.
+Only groups with older managed banks appear here. A version difference is a
+potential update, not proof that the question content changed or that an update
+is required. Incomplete scans label candidates accordingly.
 
-- `available`: exactly one current-version bank has sufficient capacity.
-- `missing`: no matching current-version bank exists.
-- `undersized`: the matching bank has too few questions.
-- `ambiguous`: multiple current-version banks match; no candidate is selected.
-- `unknown_size`: the matching bank's count was not available.
+Other referenced quizzes appear separately with their observed current, newer,
+or unmanaged bank usage and their links. References to banks absent from the
+course inventory have a separate unresolved-reference table; their versions
+cannot be assessed. There is no detached bank-detail dump or unqualified quiz
+link list. Full inventories, deletion reasons, and per-group metadata remain
+available in JSON, with no schema change for this presentation update.
 
-Capacity must meet both `--bank-size` (default 100) and the group's pick count.
-Older library versions do not necessarily mean the question content changed.
-Newer-than-installed banks are not suggested as replacements, and older banks
-with no current-version replacement are still reported when referenced.
+**Candidate is a review status, not a guarantee that deletion is safe.** The
+course audit cannot rule out cross-course bank references or other retention
+needs. `can_safely_delete` is false for known local uses and null otherwise;
+it is never true based solely on a local zero-use count. Incomplete scans cannot
+identify deletion candidates. No banks are deleted and no quiz groups are
+updated by this command.
 
-The JSON inventory has a schema version, timestamp, course and target version,
-scope, older bank inventory, reference records and replacement candidates, scan
-counts, errors, and a `complete` flag. Unreferenced older banks remain in its
-`older_banks` inventory. Permission/network failures are reported explicitly;
-a group failure does not prevent scanning other quizzes, and a later quiz-page
-failure preserves earlier results. Incomplete scans exit with code 1 after
-writing the available JSON results. Completed audits exit with code 0 even when
-older references are found. Review `complete` before treating an inventory as
-exhaustive within its stated scope.
+JSON schema version 2 adds a `banks` inventory for all course banks, with managed
+state, group use counts, distinct quiz counts/lists, roll-forward assessment,
+and deletion status/reason. `references` now includes managed and unmanaged bank
+usage of every version, with per-group IDs, order, picks, points, quiz links, and
+publication state. `older_banks` and `unmanaged_banks` remain convenience subsets.
+`unlisted_references` records group links outside the course inventory. The
+report also includes a timestamp, course/target version, scope, errors, and a
+`complete` flag. Treat this as a schema change when consuming previous exports.
 
-Future work: use the reviewed audit inventory to plan selective quiz updates.
+Permission/network failures are explicit. Group failures do not prevent scanning
+other quizzes, and later quiz-page failures preserve earlier results. Counts on
+an incomplete report are observations, not exhaustive totals; roll-forward
+availability also remains uncertain when unknown uses could exceed capacity.
+Incomplete scans exit with code 1 after writing available JSON results. Completed
+audits exit with code 0, regardless of findings.
+
+Future work: use a reviewed audit inventory to plan selective quiz updates.
 Canvas's group update endpoint does not accept a replacement bank ID, so group
 replacement and preservation of order/points/pick count need separate validation,
-including behavior for published quizzes and existing submissions. This command
-does not create banks, replace groups, or delete old banks.
+including behavior for published quizzes and existing submissions.
 
 Run the bank and QTI regression checks with:
 

@@ -291,7 +291,7 @@ def banks_command(
     env: str = typer.Option("~/.env", "--env"),
     debug: bool = typer.Option(False, "--debug"),
     status: bool = typer.Option(False, "--status", help="Read-only: show which banks would be reused, created, or grown."),
-    audit: bool = typer.Option(False, "--audit", help="Read-only: audit existing quizzes for older bank references; no YAML required."),
+    audit: bool = typer.Option(False, "--audit", help="Read-only: inventory all course banks, quiz usage, and roll-forward candidates; no YAML required."),
     json_output: Path | None = typer.Option(None, "--json-output", help="Save the audit inventory as JSON."),
 ) -> None:
     """Prepare current-version question banks without creating a quiz."""

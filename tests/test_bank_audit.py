@@ -33,7 +33,7 @@ def setup_audit(monkeypatch):
   return course, listing
 
 
-def test_audit_links_only_older_bank_references_and_is_read_only(setup_audit):
+def test_audit_inventories_all_bank_references_and_is_read_only(setup_audit):
   course, listing = setup_audit
   listing.return_value = [bank(1, "0.33.0"), bank(2, "0.34.0"), bank(3, "0.35.0")]
   course._requester.request.return_value.json.return_value = {
@@ -42,8 +42,9 @@ def test_audit_links_only_older_bank_references_and_is_read_only(setup_audit):
   assert report["complete"]
   assert report["quizzes_scanned"] == 1
   assert report["groups_seen"] == 4
-  row, = report["references"]
-  assert row["old_bank"]["id"] == 1
+  assert len(report["references"]) == 3
+  row = report["references"][0]
+  assert row["bank"]["id"] == 1
   assert row["replacement"]["id"] == 2
   assert row["replacement_status"] == "available"
   assert (row["pick_count"], row["question_points"], row["position"]) == (1, 2.5, 10)
@@ -54,18 +55,20 @@ def test_audit_links_only_older_bank_references_and_is_read_only(setup_audit):
   course.create_quiz.assert_not_called()
   course.create_content_migration.assert_not_called()
   text = format_bank_audit(report)
-  assert "older-bank references" in text and "available" in text
+  assert "local bank-group references" in text and "Ready" in text and "review" in text
   assert row["quiz_url"] in text
 
 
-def test_no_older_banks_skips_quiz_requests(setup_audit):
+def test_no_older_banks_still_scans_quiz_requests(setup_audit):
   course, listing = setup_audit
   listing.return_value = [bank(2, "0.34.0"), bank(3, "0.35.0"), {"id": 4, "title": "Manual bank"}]
   report = audit_question_banks(course)
-  assert report["complete"] and report["quiz_scan_skipped"]
+  assert report["complete"] and not report["quiz_scan_skipped"]
   assert len(report["unmanaged_banks"]) == 1
-  course.get_quizzes.assert_not_called()
-  course._requester.request.assert_not_called()
+  course.get_quizzes.assert_called_once()
+  course._requester.request.assert_called_once()
+  assert len(report["banks"]) == 3
+
 
 
 @pytest.mark.parametrize("candidates,picks,status", [
@@ -94,7 +97,7 @@ def test_configuration_and_class_must_match_exactly(setup_audit):
   listing.return_value.append(bank(5, "0.34.0", config="seq_len=2"))
   row, = audit_question_banks(course)["references"]
   assert row["replacement"]["id"] == 5
-  assert row["old_bank"]["configuration"] == "seq_len=2"
+  assert row["bank"]["configuration"] == "seq_len=2"
 
 
 def test_versions_compare_numerically_and_handle_prereleases(setup_audit, monkeypatch):
@@ -153,15 +156,14 @@ def test_audit_tables_count_distinct_quizzes_and_preserve_details(setup_audit):
   report = audit_question_banks(course)
   original = deepcopy(report)
   text = format_bank_audit(report, width=180)
-  assert "Older banks" in text and "Quiz usage" in text
-  assert "Class / configuration" in text and "Quizzes" in text
-  summary = text.split("Quiz usage")[0]
-  first_bank = next(line for line in summary.splitlines() if line.strip().startswith("1 "))
-  # Two groups in one quiz must not inflate the bank's distinct quiz count.
-  assert first_bank.split()[-2:] == ["1", "available"]
-  assert "seq_len=2" in summary
-  assert "Not assessed" in summary
-  assert "Group 10" in text and "Group 11" in text
+  assert "All question banks" in text and "Referenced quizzes" in text
+  assert "Managed" in text and "Safely delete?" in text
+  first_bank = report["banks"][0]
+  assert first_bank["use_count"] == 2
+  assert first_bank["quiz_count"] == 1
+  assert len(first_bank["quizzes"]) == 1
+  assert "seq_len=2" in text
+  assert "Candidate*" in text
   assert text.count(report["references"][0]["quiz_url"]) == 1
   assert report == original
 
@@ -175,8 +177,11 @@ def test_narrow_audit_keeps_literal_configuration_and_full_links(setup_audit):
   row["quiz_title"] = "Review [bold]literal[/bold]"
   row["quiz_url"] += "?long_parameter=" + "x" * 100
   text = format_bank_audit(report, width=65)
-  assert row["old_bank"]["title"] in text
-  assert row["expected_title"] in text
+  assert "Current bank" in text and "Proposed bank" in text
+  assert "(#1)" not in text and "(#2)" not in text
+  assert "(#2," not in text
+  assert "(1)" in text and "(2)" in text
+  assert row["bank"]["configuration"] == configuration
   assert row["quiz_url"] in text
   assert "\x1b[" not in text
 
@@ -190,3 +195,120 @@ def test_incomplete_tables_do_not_claim_banks_are_unused(setup_audit):
   assert "observed references only" in text
   assert "ERROR" in text and "permission denied" in text
   assert "unused" not in text.lower()
+
+
+def test_bank_pagination_guard_marks_audit_incomplete(setup_audit):
+  from QuizGenerator.qti_export import QtiUploadError
+
+  course, listing = setup_audit
+  listing.side_effect = QtiUploadError("Canvas question bank pagination repeated banks without progress")
+  report = audit_question_banks(course)
+  assert not report["complete"]
+  assert report["errors"][0]["stage"] == "banks"
+  assert "without progress" in report["errors"][0]["message"]
+  course.get_quizzes.assert_not_called()
+
+
+def test_unmanaged_current_and_newer_banks_have_usage_and_deletion_states(setup_audit):
+  course, listing = setup_audit
+  listing.return_value = [bank(1, "0.34.0"), bank(2, "0.35.0"),
+                          {"id": 3, "title": "Instructor's hand-written bank", "assessment_question_count": 7}]
+  course._requester.request.return_value.json.return_value = {
+    "quiz_groups": [group(10, 1), group(11, 3), group(12, 3)]}
+  report = audit_question_banks(course)
+  current, newer, manual = report["banks"]
+  assert report["schema_version"] == 2
+  assert current["replacement_status"] == "current"
+  assert current["use_count"] == 1 and current["managed"]
+  assert current["can_safely_delete"] is False
+  assert newer["replacement_status"] == "newer"
+  assert newer["can_roll_forward"] is False
+  assert newer["deletion_status"] == "candidate"
+  assert newer["can_safely_delete"] is None
+  assert not manual["managed"]
+  assert manual["use_count"] == 2 and manual["quiz_count"] == 1
+  assert manual["quizzes"][0]["quiz_id"] == 7
+  assert manual["deletion_status"] == "in_use"
+  assert manual["can_safely_delete"] is False
+  assert "Instructor's hand-written bank" in format_bank_audit(report, width=120)
+
+
+def test_unreferenced_old_bank_still_gets_roll_forward_assessment(setup_audit):
+  course, listing = setup_audit
+  listing.return_value = [bank(1, "0.33.0"), bank(2, "0.34.0")]
+  course._requester.request.return_value.json.return_value = {"quiz_groups": []}
+  report = audit_question_banks(course)
+  old = report["banks"][0]
+  assert old["use_count"] == 0 and old["quizzes"] == []
+  assert old["can_roll_forward"] is True
+  assert old["replacement"]["id"] == 2
+  assert old["deletion_status"] == "candidate"
+  assert old["can_safely_delete"] is None
+  assert "cross-course" in old["deletion_reason"]
+
+
+def test_failed_usage_scan_blocks_deletion_and_full_roll_forward_claims(setup_audit):
+  course, listing = setup_audit
+  listing.return_value = [bank(1, "0.33.0"), bank(2, "0.34.0"), {"id": 3, "title": "Manual"}]
+  course._requester.request.side_effect = RequestException("forbidden")
+  report = audit_question_banks(course)
+  assert not report["complete"]
+  assert all(bank["deletion_status"] == "unknown" for bank in report["banks"])
+  assert all(bank["can_safely_delete"] is None for bank in report["banks"])
+  assert report["banks"][0]["can_roll_forward"] is None
+  assert not report["banks"][0]["usage_complete"]
+
+
+def test_unlisted_bank_references_are_visible_without_guessing_metadata(setup_audit):
+  course, listing = setup_audit
+  listing.return_value = []
+  report = audit_question_banks(course)
+  assert report["complete"] and not report["quiz_scan_skipped"]
+  assert report["banks"] == []
+  assert report["unlisted_references"][0]["bank_id"] == 1
+  assert report["unlisted_references"][0]["quiz_id"] == 7
+  assert "inaccessible" in format_bank_audit(report)
+  assert "Unlisted bank references" in format_bank_audit(report)
+
+
+def test_roll_forward_capacity_considers_every_use(setup_audit):
+  course, listing = setup_audit
+  listing.return_value = [bank(1, "0.33.0"), bank(2, "0.34.0", count=100)]
+  course._requester.request.return_value.json.return_value = {
+    "quiz_groups": [group(10, 1, 1), group(11, 1, 110)]}
+  report = audit_question_banks(course)
+  old = report["banks"][0]
+  assert old["required_count"] == 110
+  assert old["replacement_status"] == "undersized"
+  assert old["can_roll_forward"] is False
+  assert [row["replacement_status"] for row in report["references"]] == ["available", "undersized"]
+
+
+def test_update_review_only_lists_quizzes_with_older_managed_banks(setup_audit):
+  course, listing = setup_audit
+  listing.return_value = [bank(1, "0.33.0"), bank(2, "0.34.0"), {"id": 3, "title": "Manual"}]
+  course.get_quizzes.return_value = [quiz(7), quiz(8)]
+  course._requester.request.side_effect = [
+    Mock(json=Mock(return_value={"quiz_groups": [group(10, 1), group(11, 2)]})),
+    Mock(json=Mock(return_value={"quiz_groups": [group(12, 2), group(13, 3)]})),
+  ]
+  text = format_bank_audit(audit_question_banks(course), width=180)
+  assert "Bank details" not in text and "Quiz links:" not in text
+  review, other = text.split("Other referenced quizzes", 1)
+  review = review.split("Quiz update review", 1)[1]
+  assert "Review 7" in review and "Review 8" not in review
+  assert "Review 8" in other
+  assert "Ready for review" in review
+  assert "Group 10" in review and "Group 11" not in review
+  assert "potential updates, not required content fixes" in review
+
+
+def test_missing_replacement_has_blocker_next_to_its_quiz(setup_audit):
+  course, listing = setup_audit
+  listing.return_value = [bank(1, "0.33.0")]
+  text = format_bank_audit(audit_question_banks(course), width=180)
+  review = text.split("Quiz update review", 1)[1]
+  assert "Review 7" in review
+  assert "Blocked: target bank missing" in review
+  assert "not found" in review
+  assert "Ready for review" not in review
