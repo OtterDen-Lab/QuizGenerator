@@ -1,225 +1,386 @@
-# CST334 Bits and Bytes Practice
-name: "(Ungraded) Bits and Bytes Practice"
-practice: False
+# CST334 practice quizzes: one YAML document per setup, five questions each.
+# All registered CST334 question types are included. Mixed scheduling/caching
+# setups leave the policy unspecified so generated bank candidates cover policies.
+# Fixed setups use the exact supported enum names. Cache workloads use the default
+# random request stream; scheduling uses the default three jobs.
+#
+# Each document's &setup anchor keeps its five entries identical. Separate entries
+# preserve bank reuse; _config.repeat currently assigns nonzero seed offsets,
+# which would make repetitions fall back to inline Canvas uploads.
+# With --canvas-banks, entries share a bank for their class/configuration. Canvas
+# chooses independently for each group, so an attempt may repeat a candidate.
+# Practice quizzes are ungraded (practice: true). Use --num-canvas 10 for inline
+# candidates and --bank-size 100 for versioned banks; these are independent sizes.
+# See documentation/cst334_practice.md for usage and setup coverage.
+
+name: (Ungraded) CST334 Bits and Bytes Practice
+practice: true
+questions:
+  1:
+    BitsAndBytes1: &setup
+      class: cst334.BitsAndBytes
+    BitsAndBytes2: *setup
+    BitsAndBytes3: *setup
+    BitsAndBytes4: *setup
+    BitsAndBytes5: *setup
+
+---
+
+name: (Ungraded) CST334 Hex and Binary Practice
+practice: true
+questions:
+  1:
+    HexAndBinary1: &setup
+      class: cst334.HexAndBinary
+    HexAndBinary2: *setup
+    HexAndBinary3: *setup
+    HexAndBinary4: *setup
+    HexAndBinary5: *setup
+
+---
+
+name: (Ungraded) CST334 Average Memory Access Time Practice
+practice: true
+questions:
+  1:
+    AverageMemoryAccessTime1: &setup
+      class: cst334.AverageMemoryAccessTime
+    AverageMemoryAccessTime2: *setup
+    AverageMemoryAccessTime3: *setup
+    AverageMemoryAccessTime4: *setup
+    AverageMemoryAccessTime5: *setup
+
+---
+
+name: (Ungraded) CST334 Virtual Address Parts Practice
+practice: true
+questions:
+  1:
+    VirtualAddressParts1: &setup
+      class: cst334.VirtualAddressParts
+    VirtualAddressParts2: *setup
+    VirtualAddressParts3: *setup
+    VirtualAddressParts4: *setup
+    VirtualAddressParts5: *setup
+
+---
+
+name: (Ungraded) CST334 Caching - Mixed Policies Practice
+practice: true
+questions:
+  1:
+    CachingMixed1: &setup
+      class: cst334.CachingQuestion
+    CachingMixed2: *setup
+    CachingMixed3: *setup
+    CachingMixed4: *setup
+    CachingMixed5: *setup
+
+---
+
+name: (Ungraded) CST334 Caching - FIFO Practice
+practice: true
+questions:
+  1:
+    CachingFIFO1: &setup
+      class: cst334.CachingQuestion
+      policy: FIFO
+    CachingFIFO2: *setup
+    CachingFIFO3: *setup
+    CachingFIFO4: *setup
+    CachingFIFO5: *setup
+
+---
+
+name: (Ungraded) CST334 Caching - LRU Practice
+practice: true
+questions:
+  1:
+    CachingLRU1: &setup
+      class: cst334.CachingQuestion
+      policy: LRU
+    CachingLRU2: *setup
+    CachingLRU3: *setup
+    CachingLRU4: *setup
+    CachingLRU5: *setup
+
+---
+
+name: (Ungraded) CST334 Caching - Belady (Optimal) Practice
+practice: true
+questions:
+  1:
+    CachingBELADY1: &setup
+      class: cst334.CachingQuestion
+      policy: BELADY
+    CachingBELADY2: *setup
+    CachingBELADY3: *setup
+    CachingBELADY4: *setup
+    CachingBELADY5: *setup
+
+---
+
+name: (Ungraded) CST334 Base and Bounds Practice
+practice: true
+questions:
+  1:
+    BaseAndBounds1: &setup
+      class: cst334.BaseAndBounds
+    BaseAndBounds2: *setup
+    BaseAndBounds3: *setup
+    BaseAndBounds4: *setup
+    BaseAndBounds5: *setup
+
+---
+
+name: (Ungraded) CST334 Segmentation Practice
+practice: true
+questions:
+  1:
+    Segmentation1: &setup
+      class: cst334.Segmentation
+    Segmentation2: *setup
+    Segmentation3: *setup
+    Segmentation4: *setup
+    Segmentation5: *setup
+
+---
+
+name: (Ungraded) CST334 Paging Practice
+practice: true
+questions:
+  1:
+    Paging1: &setup
+      class: cst334.Paging
+    Paging2: *setup
+    Paging3: *setup
+    Paging4: *setup
+    Paging5: *setup
+
+---
+
+name: (Ungraded) CST334 Hierarchical Paging Practice
+practice: true
+questions:
+  1:
+    HierarchicalPaging1: &setup
+      class: cst334.HierarchicalPaging
+    HierarchicalPaging2: *setup
+    HierarchicalPaging3: *setup
+    HierarchicalPaging4: *setup
+    HierarchicalPaging5: *setup
+
+---
+
+name: (Ungraded) CST334 Scheduling - Mixed Policies Practice
+practice: true
+questions:
+  1:
+    SchedulingMixed1: &setup
+      class: cst334.SchedulingQuestion
+    SchedulingMixed2: *setup
+    SchedulingMixed3: *setup
+    SchedulingMixed4: *setup
+    SchedulingMixed5: *setup
+
+---
+
+name: (Ungraded) CST334 Scheduling - FIFO Practice
+practice: true
+questions:
+  1:
+    SchedulingFIFO1: &setup
+      class: cst334.SchedulingQuestion
+      scheduler_kind: FIFO
+    SchedulingFIFO2: *setup
+    SchedulingFIFO3: *setup
+    SchedulingFIFO4: *setup
+    SchedulingFIFO5: *setup
+
+---
+
+name: (Ungraded) CST334 Scheduling - Shortest Job First (SJF) Practice
+practice: true
+questions:
+  1:
+    SchedulingShortestDuration1: &setup
+      class: cst334.SchedulingQuestion
+      scheduler_kind: ShortestDuration
+    SchedulingShortestDuration2: *setup
+    SchedulingShortestDuration3: *setup
+    SchedulingShortestDuration4: *setup
+    SchedulingShortestDuration5: *setup
+
+---
+
+name: (Ungraded) CST334 Scheduling - Shortest Time Remaining (STCF) Practice
+practice: true
+questions:
+  1:
+    SchedulingShortestTimeRemaining1: &setup
+      class: cst334.SchedulingQuestion
+      scheduler_kind: ShortestTimeRemaining
+    SchedulingShortestTimeRemaining2: *setup
+    SchedulingShortestTimeRemaining3: *setup
+    SchedulingShortestTimeRemaining4: *setup
+    SchedulingShortestTimeRemaining5: *setup
+
+---
+
+name: (Ungraded) CST334 Scheduling - Round Robin Practice
+practice: true
+questions:
+  1:
+    SchedulingRoundRobin1: &setup
+      class: cst334.SchedulingQuestion
+      scheduler_kind: RoundRobin
+    SchedulingRoundRobin2: *setup
+    SchedulingRoundRobin3: *setup
+    SchedulingRoundRobin4: *setup
+    SchedulingRoundRobin5: *setup
+
+---
+
+name: (Ungraded) CST334 Multilevel Feedback Queue (MLFQ) Practice
+practice: true
+questions:
+  1:
+    MLFQQuestion1: &setup
+      class: cst334.MLFQQuestion
+    MLFQQuestion2: *setup
+    MLFQQuestion3: *setup
+    MLFQQuestion4: *setup
+    MLFQQuestion5: *setup
+
+---
+
+name: (Ungraded) CST334 Hard Drive Access Time Practice
+practice: true
+questions:
+  1:
+    HardDriveAccessTime1: &setup
+      class: cst334.HardDriveAccessTime
+    HardDriveAccessTime2: *setup
+    HardDriveAccessTime3: *setup
+    HardDriveAccessTime4: *setup
+    HardDriveAccessTime5: *setup
+
+---
+
+name: (Ungraded) CST334 INode Accesses Practice
+practice: true
+questions:
+  1:
+    INodeAccesses1: &setup
+      class: cst334.INodeAccesses
+    INodeAccesses2: *setup
+    INodeAccesses3: *setup
+    INodeAccesses4: *setup
+    INodeAccesses5: *setup
+
+---
+
+name: (Ungraded) CST334 VSFS States - 3 Steps Practice
+practice: true
+questions:
+  1:
+    VSFS3Steps1: &setup
+      class: cst334.VSFS_states
+      num_steps: 3
+    VSFS3Steps2: *setup
+    VSFS3Steps3: *setup
+    VSFS3Steps4: *setup
+    VSFS3Steps5: *setup
+
+---
+
+name: (Ungraded) CST334 VSFS States - 4 Steps Practice
+practice: true
+questions:
+  1:
+    VSFS4Steps1: &setup
+      class: cst334.VSFS_states
+      num_steps: 4
+    VSFS4Steps2: *setup
+    VSFS4Steps3: *setup
+    VSFS4Steps4: *setup
+    VSFS4Steps5: *setup
+
+---
+
+name: (Ungraded) CST334 VSFS States - 5 Steps Practice
+practice: true
+questions:
+  1:
+    VSFS5Steps1: &setup
+      class: cst334.VSFS_states
+      num_steps: 5
+    VSFS5Steps2: *setup
+    VSFS5Steps3: *setup
+    VSFS5Steps4: *setup
+    VSFS5Steps5: *setup
+
+---
+
+name: (Ungraded) CST334 VSFS States - 6 Steps Practice
+practice: true
+questions:
+  1:
+    VSFS6Steps1: &setup
+      class: cst334.VSFS_states
+      num_steps: 6
+    VSFS6Steps2: *setup
+    VSFS6Steps3: *setup
+    VSFS6Steps4: *setup
+    VSFS6Steps5: *setup
+
+---
+
+name: (Ungraded) CST334 Language Questions Practice
+practice: true
+questions:
+  1:
+    LanguageQuestion1: &setup
+      class: cst334.LanguageQuestion
+    LanguageQuestion2: *setup
+    LanguageQuestion3: *setup
+    LanguageQuestion4: *setup
+    LanguageQuestion5: *setup
+
+---
+
+name: (Ungraded) CST334 All Questions
+practice: true
 questions:
   1:
     BitsAndBytes:
       class: cst334.BitsAndBytes
-      topic: MATH
-      spacing: 0
-      _config:
-        repeat: 5
-
----
-
-# CST334 Hex and Binary Practice
-name: "(Ungraded) Hex and Binary Practice"
-practice: False
-questions:
-  1:
     HexAndBinary:
       class: cst334.HexAndBinary
-      topic: MATH
-      spacing: 0
-      _config:
-        repeat: 5
-
----
-
-# CST334 Average Memory Access Time Practice
-name: "(Ungraded) Average Memory Access Time Practice"
-practice: False
-questions:
-  1:
     AverageMemoryAccessTime:
       class: cst334.AverageMemoryAccessTime
-      topic: MATH
-      spacing: 0
-      _config:
-        repeat: 5
-
----
-
-# CST334 Virtual Address Parts Practice
-name: "(Ungraded) Virtual Address Parts Practice"
-practice: False
-questions:
-  1:
     VirtualAddressParts:
       class: cst334.VirtualAddressParts
-      topic: MEMORY
-      spacing: 0
-      _config:
-        repeat: 5
-
----
-
-# CST334 Caching Question Practice
-name: "(Ungraded) Caching Question Practice"
-practice: False
-questions:
-  1:
     CachingQuestion:
       class: cst334.CachingQuestion
-      num_elements: 5
-      cache_size: 3
-      num_requests: 10
-      workload: popular
-      policy: null
-      algo: null
-      topic: MEMORY
-      spacing: 0
-      _config:
-        repeat: 5
-
----
-
-# CST334 Base and Bounds Practice
-name: "(Ungraded) Base and Bounds Practice"
-practice: False
-questions:
-  1:
     BaseAndBounds:
       class: cst334.BaseAndBounds
-      topic: MEMORY
-      spacing: 0
-      _config:
-        repeat: 5
-
----
-
-# CST334 Segmentation Practice
-name: "(Ungraded) Segmentation Practice"
-practice: False
-questions:
-  1:
     Segmentation:
       class: cst334.Segmentation
-      topic: MEMORY
-      spacing: 0
-      _config:
-        repeat: 5
-
----
-
-# CST334 Paging Practice
-name: "(Ungraded) Paging Practice"
-practice: False
-questions:
-  1:
     Paging:
       class: cst334.Paging
-      topic: MEMORY
-      spacing: 0
-      _config:
-        repeat: 5
-
----
-
-# CST334 Scheduling Question Practice
-name: "(Ungraded) Scheduling Question Practice"
-practice: False
-questions:
-  1:
+    HierarchicalPaging:
+      class: cst334.HierarchicalPaging
     SchedulingQuestion:
       class: cst334.SchedulingQuestion
-      num_jobs: 3
-      scheduler_kind: null
-      topic: PROCESS
-      spacing: 0
-      _config:
-        repeat: 5
-
----
-
-# CST334 Hard Drive Access Time Practice
-name: "(Ungraded) Hard Drive Access Time Practice"
-practice: False
-questions:
-  1:
+    MLFQQuestion:
+      class: cst334.MLFQQuestion
     HardDriveAccessTime:
       class: cst334.HardDriveAccessTime
-      topic: IO
-      spacing: 0
-      _config:
-        repeat: 5
-
----
-
-# CST334 INode Accesses Practice
-name: "(Ungraded) INode Accesses Practice"
-practice: False
-questions:
-  1:
     INodeAccesses:
       class: cst334.INodeAccesses
-      topic: IO
-      spacing: 0
-      _config:
-        repeat: 5
-
----
-
-# CST334 VSFS States Practice
-name: "(Ungraded) VSFS States Practice"
-practice: False
-questions:
-  1:
     VSFS_states:
       class: cst334.VSFS_states
-      num_steps: 10
-      topic: IO
-      spacing: 0
-      _config:
-        repeat: 5
-
----
-
-
-
-
-
-
-name: "(Ungraded) All Questions"
-practice: False
-questions:
-  1:
-    BitsAndBytes:
-      class: cst334.BitsAndBytes
-      
-    HexAndBinary:
-      class: cst334.HexAndBinary
-      
-    AverageMemoryAccessTime:
-      class: cst334.AverageMemoryAccessTime
-      
-    VirtualAddressParts:
-      class: cst334.VirtualAddressParts
-      
-    CachingQuestion:
-      class: cst334.CachingQuestion
-      num_elements: 5
-      cache_size: 3
-      num_requests: 10
-      workload: random
-      
-    BaseAndBounds:
-      class: cst334.BaseAndBounds
-      
-    Segmentation:
-      class: cst334.Segmentation
-      
-    Paging:
-      class: cst334.Paging
-      
-    SchedulingQuestion:
-      class: cst334.SchedulingQuestion
-      
-    HardDriveAccessTime:
-      class: cst334.HardDriveAccessTime
-      
-    INodeAccesses:
-      class: cst334.INodeAccesses
-      
-    VSFS_states:
-      class: cst334.VSFS_states
+      num_steps: 3
+    LanguageQuestion:
+      class: cst334.LanguageQuestion
