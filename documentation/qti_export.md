@@ -183,6 +183,16 @@ question bodies or variations. References to unlisted banks (such as account-lev
 banks) are outside this audit's scope. Unrecognized bank titles are counted and
 included in the JSON inventory, but excluded from automatic version matching.
 
+The terminal report uses two Rich tables: an older-bank summary (version,
+class/configuration, question count, distinct quiz count, and replacement status),
+followed by a quiz/group usage table with old/new bank IDs, publication state,
+pick counts, points, and status. Multiple groups in one quiz count as one quiz
+in the bank summary. Unreferenced older banks remain visible as not assessed.
+Full referenced-bank names, candidate capacities, and deduplicated quiz links
+appear below the tables so narrow terminals do not lose important details.
+Incomplete audits label usage counts as observations rather than confirmed
+absence of use. JSON export retains the complete structured inventory.
+
 For each older-bank reference the report includes the quiz title/link and ID,
 published state, group name/ID/position, pick count, points, and original bank
 metadata. Current-version replacements must have the same registered class and

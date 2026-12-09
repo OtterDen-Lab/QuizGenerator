@@ -38,6 +38,7 @@ dependencies = [
     "packaging>=24",
     "tqdm>=4.67.3",
     "typer>=0.12,<1",
+    "rich>=13",
     "lxml>=5.3,<7",
     "otterden-lms-interface~=0.7.3",
 ]
