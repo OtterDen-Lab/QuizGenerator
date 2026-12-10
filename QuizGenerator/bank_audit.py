@@ -7,7 +7,14 @@ from datetime import datetime, timezone
 from importlib.metadata import version
 from io import StringIO
 
-from canvasapi.exceptions import CanvasException
+from canvasapi.exceptions import (
+  CanvasException,
+  Forbidden,
+  RateLimitExceeded,
+  ResourceDoesNotExist,
+  Unauthorized,
+)
+from canvasapi.util import combine_kwargs
 from packaging.version import InvalidVersion, Version
 from requests import RequestException
 from rich import box
@@ -78,6 +85,8 @@ def audit_question_banks(course, *, minimum_size: int = 100) -> dict:
     "banks_seen": 0, "banks": [], "unmanaged_banks": [], "older_banks": [],
     "quiz_scan_skipped": False, "quizzes_seen": 0, "quizzes_scanned": 0,
     "groups_seen": 0, "references": [], "unlisted_references": [], "errors": [],
+    "link_checks": [], "broken_references": [], "unverified_references": [],
+    "bank_links_complete": False,
   }
 
   def record_error(stage, exc, **context):
@@ -153,6 +162,67 @@ def audit_question_banks(course, *, minimum_size: int = 100) -> dict:
   except _API_ERRORS as exc:
     record_error("quizzes", exc)
 
+  # The inventory already confirms active local banks. Fetch only unlisted
+  # IDs, once per distinct ID, to distinguish valid external banks from issues.
+  looked_up = {}
+  for usage in report["references"] + report["unlisted_references"]:
+    bank_id = usage["bank_id"]
+    if bank_id in inventory:
+      local = inventory[bank_id]
+      resolved = {"title": local["title"], "workflow_state": "active",
+                  "assessment_question_count": local["question_count"]}
+    else:
+      if bank_id not in looked_up:
+        try:
+          resolved = course._requester.request(
+            "GET", f"question_banks/{bank_id}",
+            _kwargs=combine_kwargs(include_question_count=True),
+          ).json()
+          if not isinstance(resolved, dict) or resolved.get("id") != bank_id:
+            raise ValueError("Canvas returned unexpected bank details")
+          looked_up[bank_id] = resolved
+        except ResourceDoesNotExist:
+          looked_up[bank_id] = {"lookup_status": "not_found", "reason":
+                                "Bank not found (404); it may be missing or hidden by permissions"}
+        except RateLimitExceeded as exc:
+          record_error("bank_link", exc, bank_id=bank_id)
+          looked_up[bank_id] = {"lookup_status": "lookup_failed", "reason": "Bank lookup was rate limited"}
+        except (Forbidden, Unauthorized):
+          looked_up[bank_id] = {"lookup_status": "inaccessible", "reason":
+                                "Bank access denied; existence and usability cannot be confirmed"}
+        except _API_ERRORS as exc:
+          record_error("bank_link", exc, bank_id=bank_id)
+          looked_up[bank_id] = {"lookup_status": "lookup_failed", "reason": "Bank lookup failed: " + str(exc)}
+      resolved = looked_up[bank_id]
+    status, broken = resolved.get("lookup_status"), None
+    reason = resolved.get("reason")
+    count = resolved.get("assessment_question_count")
+    if not status:
+      state = resolved.get("workflow_state")
+      if state == "deleted":
+        status, broken, reason = "deleted", True, "Referenced bank is deleted"
+      elif state != "active":
+        status, reason = "unknown_state", "Bank is not confirmed active"
+      elif type(count) is not int:
+        status, reason = "unknown_size", "Bank is active, but its question count is unavailable"
+      elif count < usage["pick_count"]:
+        status, broken = "insufficient_questions", True
+        reason = f"Group picks {usage['pick_count']}, but the bank has only {count} active questions"
+      else:
+        status, broken, reason = "healthy", False, "Bank is active and can supply the group's pick count"
+    health = {"bank_link_status": status, "bank_link_broken": broken,
+              "bank_link_reason": reason, "resolved_bank_title": resolved.get("title"),
+              "resolved_bank_count": count}
+    usage.update(health)
+    check = {key: usage[key] for key in ("quiz_id", "quiz_title", "quiz_url", "group_id", "group_name", "bank_id", "pick_count")}
+    check.update(health)
+    report["link_checks"].append(check)
+    if broken is True:
+      report["broken_references"].append(check)
+    elif broken is None:
+      report["unverified_references"].append(check)
+  report["bank_links_complete"] = report["complete"] and not report["unverified_references"]
+
   by_bank = defaultdict(list)
   for row in report["references"]:
     by_bank[row["bank_id"]].append(row)
@@ -220,6 +290,33 @@ def format_bank_audit(report: dict, *, width: int | None = None) -> str:
   console.print(table)
   console.print(Text("Managed = recognized QuizGenerator version/class/configuration naming convention; provenance is inferred from the name."))
   console.print(Text("* Candidate means no local group references found, not proven safe to delete. Cross-course references are not checked. No banks or quizzes are changed."))
+  console.print()
+  console.print(Text(
+    f"Bank link checks: {len(report['link_checks'])} group references checked; "
+    f"{len(report['broken_references'])} confirmed broken; "
+    f"{len(report['unverified_references'])} could not be verified."
+  ))
+  if not report["complete"]:
+    console.print("Link results cover only successfully scanned quiz groups.")
+  for title, issues in (("Broken bank links — quiz groups requiring attention", report["broken_references"]),
+                        ("Bank links that could not be verified — review required", report["unverified_references"])):
+    if not issues:
+      continue
+    console.print(Text(title))
+    by_quiz = defaultdict(list)
+    for issue in issues:
+      by_quiz[issue["quiz_id"]].append(issue)
+    for quiz_id, rows in sorted(by_quiz.items()):
+      console.print(Text(f"{rows[0]['quiz_title']} (quiz {quiz_id})"), soft_wrap=True)
+      console.print(Text(f"Open quiz: {rows[0]['quiz_url'] or 'URL unavailable'}"), soft_wrap=True)
+      problems = Table(box=box.SIMPLE, show_lines=True)
+      for label in ("Group", "Bank", "Status", "Impact / next step"):
+        problems.add_column(label, overflow="fold")
+      for row in rows:
+        problems.add_row(Text(f"{row['group_name']} ({row['group_id']})"),
+                         Text(f"{row['resolved_bank_title'] or 'Unknown bank'} ({row['bank_id']})"),
+                         Text(row["bank_link_status"]), Text(row["bank_link_reason"]))
+      console.print(problems)
   # The inventory answers where every bank is used. The review below answers
   # which specific groups reference an older managed version, and what blocks
   # replacing them. Keep links beside their quiz instead of in a detached list.
@@ -279,14 +376,15 @@ def format_bank_audit(report: dict, *, width: int | None = None) -> str:
       usages = "\n".join(labels[status] for status in sorted({r["replacement_status"] for r in rows}))
       other.add_row(Text(f"{row['quiz_title']} (#{quiz_id})"), Text(usages), Text(row["quiz_url"] or "URL unavailable"))
     console.print(other)
-  if report["unlisted_references"]:
+  healthy_external = [row for row in report["unlisted_references"] if row["bank_link_broken"] is False]
+  if healthy_external:
     console.print()
-    unresolved = Table(title="Unlisted bank references — versions cannot be assessed", box=box.SIMPLE, show_lines=True)
-    for label in ("Quiz / group", "Bank ID", "Reason", "Open quiz"):
+    unresolved = Table(title="Unlisted bank links verified healthy", box=box.SIMPLE, show_lines=True)
+    for label in ("Quiz / group", "Bank", "Link status", "Open quiz"):
       unresolved.add_column(label, overflow="fold")
-    for row in report["unlisted_references"]:
+    for row in healthy_external:
       unresolved.add_row(Text(f"{row['quiz_title']} (#{row['quiz_id']})\n{row['group_name']} (#{row['group_id']})"),
-                         Text(str(row["bank_id"])), Text("external, missing, or inaccessible"),
+                         Text(f"{row['resolved_bank_title']} ({row['bank_id']})"), Text(row["bank_link_status"]),
                          Text(row["quiz_url"] or "URL unavailable"))
     console.print(unresolved)
   for error in report["errors"]:

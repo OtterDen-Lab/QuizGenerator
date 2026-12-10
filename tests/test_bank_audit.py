@@ -62,6 +62,7 @@ def test_audit_inventories_all_bank_references_and_is_read_only(setup_audit):
 def test_no_older_banks_still_scans_quiz_requests(setup_audit):
   course, listing = setup_audit
   listing.return_value = [bank(2, "0.34.0"), bank(3, "0.35.0"), {"id": 4, "title": "Manual bank"}]
+  course._requester.request.return_value.json.return_value = {"quiz_groups": [group(10, 2)]}
   report = audit_question_banks(course)
   assert report["complete"] and not report["quiz_scan_skipped"]
   assert len(report["unmanaged_banks"]) == 1
@@ -262,13 +263,18 @@ def test_failed_usage_scan_blocks_deletion_and_full_roll_forward_claims(setup_au
 def test_unlisted_bank_references_are_visible_without_guessing_metadata(setup_audit):
   course, listing = setup_audit
   listing.return_value = []
+  from canvasapi.exceptions import ResourceDoesNotExist
+  course._requester.request.side_effect = [
+    Mock(json=Mock(return_value={"quiz_groups": [group(10, 1)]})), ResourceDoesNotExist("not found")]
   report = audit_question_banks(course)
   assert report["complete"] and not report["quiz_scan_skipped"]
   assert report["banks"] == []
   assert report["unlisted_references"][0]["bank_id"] == 1
   assert report["unlisted_references"][0]["quiz_id"] == 7
-  assert "inaccessible" in format_bank_audit(report)
-  assert "Unlisted bank references" in format_bank_audit(report)
+  assert "not_found" in format_bank_audit(report)
+  assert "Bank links that could not be verified" in format_bank_audit(report)
+  assert not report["bank_links_complete"]
+  assert report["broken_references"] == []
 
 
 def test_roll_forward_capacity_considers_every_use(setup_audit):
@@ -312,3 +318,85 @@ def test_missing_replacement_has_blocker_next_to_its_quiz(setup_audit):
   assert "Blocked: target bank missing" in review
   assert "not found" in review
   assert "Ready for review" not in review
+
+
+@pytest.mark.parametrize("state,count,picks,status,broken", [
+  ("active", 10, 5, "healthy", False),
+  ("active", 0, 1, "insufficient_questions", True),
+  ("active", 3, 5, "insufficient_questions", True),
+  ("deleted", 100, 1, "deleted", True),
+  ("active", None, 1, "unknown_size", None),
+  ("unexpected", 100, 1, "unknown_state", None),
+])
+def test_individual_bank_lookup_checks_state_and_group_capacity(setup_audit, state, count, picks, status, broken):
+  course, listing = setup_audit
+  listing.return_value = []
+  course._requester.request.side_effect = [
+    Mock(json=Mock(return_value={"quiz_groups": [group(10, 42, picks)]})),
+    Mock(json=Mock(return_value={"id": 42, "title": "External or deleted bank",
+                               "workflow_state": state, "assessment_question_count": count})),
+  ]
+  report = audit_question_banks(course)
+  result, = report["link_checks"]
+  assert result["bank_link_status"] == status
+  assert result["bank_link_broken"] is broken
+  assert len(report["broken_references"]) == (1 if broken is True else 0)
+  assert len(report["unverified_references"]) == (1 if broken is None else 0)
+  if broken:
+    text = format_bank_audit(report, width=160)
+    assert "Broken bank links" in text and "Review 7" in text
+    assert "External or deleted bank" in text
+  if broken is False:
+    assert "Unlisted bank links verified healthy" in format_bank_audit(report, width=160)
+
+
+def test_bank_link_lookup_cache_is_shared_across_quizzes(setup_audit):
+  course, listing = setup_audit
+  listing.return_value = []
+  course.get_quizzes.return_value = [quiz(7), quiz(8)]
+  course._requester.request.side_effect = [
+    Mock(json=Mock(return_value={"quiz_groups": [group(10, 42, 1)]})),
+    Mock(json=Mock(return_value={"quiz_groups": [group(11, 42, 20)]})),
+    Mock(json=Mock(return_value={"id": 42, "title": "External", "workflow_state": "active",
+                               "assessment_question_count": 10})),
+  ]
+  report = audit_question_banks(course)
+  assert course._requester.request.call_count == 3
+  assert [row["bank_link_broken"] for row in report["link_checks"]] == [False, True]
+  assert report["broken_references"][0]["quiz_id"] == 8
+  assert report["bank_links_complete"]
+
+
+def test_local_banks_are_checked_without_extra_gets(setup_audit):
+  course, listing = setup_audit
+  listing.return_value = [bank(1, "0.34.0", count=2)]
+  course._requester.request.return_value.json.return_value = {"quiz_groups": [group(10, 1, 3)]}
+  report = audit_question_banks(course)
+  assert report["broken_references"][0]["bank_link_status"] == "insufficient_questions"
+  assert report["banks"][0]["can_safely_delete"] is False
+  course._requester.request.assert_called_once()
+
+
+def test_failed_bank_lookup_is_not_a_confirmed_broken_link(setup_audit):
+  course, listing = setup_audit
+  listing.return_value = []
+  course._requester.request.side_effect = [
+    Mock(json=Mock(return_value={"quiz_groups": [group(10, 42)]})), RequestException("timeout")]
+  report = audit_question_banks(course)
+  assert not report["complete"] and not report["bank_links_complete"]
+  assert report["errors"][0]["stage"] == "bank_link"
+  assert report["unverified_references"][0]["bank_link_status"] == "lookup_failed"
+  assert report["broken_references"] == []
+
+
+def test_bank_permission_failure_is_unverified_not_deleted(setup_audit):
+  from canvasapi.exceptions import Forbidden
+
+  course, listing = setup_audit
+  listing.return_value = []
+  course._requester.request.side_effect = [
+    Mock(json=Mock(return_value={"quiz_groups": [group(10, 42)]})), Forbidden("forbidden")]
+  report = audit_question_banks(course)
+  assert report["complete"] and not report["bank_links_complete"]
+  assert report["unverified_references"][0]["bank_link_status"] == "inaccessible"
+  assert report["broken_references"] == []

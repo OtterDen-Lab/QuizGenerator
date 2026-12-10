@@ -213,11 +213,48 @@ potential update, not proof that the question content changed or that an update
 is required. Incomplete scans label candidates accordingly.
 
 Other referenced quizzes appear separately with their observed current, newer,
-or unmanaged bank usage and their links. References to banks absent from the
-course inventory have a separate unresolved-reference table; their versions
-cannot be assessed. There is no detached bank-detail dump or unqualified quiz
+or unmanaged bank usage and their links. Bank-link health is assessed separately
+from whether a bank uses the current library version. There is no detached bank-detail dump or unqualified quiz
 link list. Full inventories, deletion reasons, and per-group metadata remain
 available in JSON, with no schema change for this presentation update.
+
+### Broken and unverified bank links
+
+The same audit checks each bank-linked quiz group, including current-version and
+unmanaged banks. An older bank is not a broken link merely because its version
+is old. Bank state and counts from the course inventory are reused; bank IDs
+outside that inventory are looked up individually with question counts, once
+per distinct bank ID across the audit. No question bodies are fetched.
+
+A **Broken bank links** section groups confirmed problems by quiz, with its
+link, affected group, bank ID/name, and impact:
+
+- `deleted`: the bank lookup confirms a deleted bank.
+- `insufficient_questions`: the active bank has fewer questions than the group
+  picks (including an empty bank with a positive pick count).
+
+A separate **Bank links that could not be verified** section reports:
+
+- `not_found`: Canvas returned 404. The bank may be missing or hidden by permissions;
+  this is not treated as confirmed deletion.
+- `inaccessible`: access was denied; existence and usability cannot be confirmed.
+- `unknown_size` or `unknown_state`: the returned metadata cannot confirm usability.
+- `lookup_failed`: a network, rate-limit, or unexpected response prevented checking.
+
+Readable active banks outside the course inventory are shown as verified healthy
+when they can supply the group's picks. Their absence from the local list does
+not make them broken. Counts are a snapshot, not a guarantee against later edits.
+Groups with no bank ID are inline groups and are not classified as broken links.
+
+JSON adds `link_checks` for every checked group, `broken_references` for confirmed
+problems, `unverified_references` for inconclusive checks, and `bank_links_complete`.
+Each reference also receives bank-link status, reason, resolved name/count, and
+`bank_link_broken` (true, false, or null). These are additive schema-version-2
+fields. A failed lookup marks `complete` false and exits with code 1; ordinary
+404/access-denied findings keep the inventory scan complete but set
+`bank_links_complete` false. Confirmed broken links are findings, not scan errors.
+Always inspect both completion flags before treating an audit as a clean bill of
+health. The audit does not repair links or change quizzes.
 
 **Candidate is a review status, not a guarantee that deletion is safe.** The
 course audit cannot rule out cross-course bank references or other retention
