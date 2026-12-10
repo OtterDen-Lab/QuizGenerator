@@ -178,3 +178,56 @@ The title and name line reserve space above the first question. That space is de
 Typst measures the prompt, QR code, and PDF aids during a layout preflight before writing the final PDF. Content that exceeds its allocation fails with the question name and required/available heights. Increase that question's allocation or shorten its content. Legacy `spacing` questions retain their existing sizing behavior and can coexist with allocated questions.
 
 Run allocation checks with `python -m unittest discover -s tests -p test_page_allocations.py` (Typst enables the rendering checks).
+
+### Scan layout in replay (frozen) YAML
+
+Typst PDF generation automatically saves `scan_layout` directly on each question
+in the replay YAML. It describes the actual rendered layout using shared bounds
+across generated copies. Seeds remain in the QR codes; no seed, copy reference,
+or PDF filename is stored in the question layout. Generating PDFs from replay
+YAML refreshes these bounds using the current renderer and settings. Old layout
+records are cleared, including when producing HTML or LaTeX only.
+
+```yaml
+questions:
+  - name: Example
+    question_id: abc123
+    class: FromText
+    points: 2
+    kwargs:
+      text: Explain your answer.
+      questions_per_page: 2
+    scan_layout:
+      version: 1
+      coordinates: page_fraction_top_left
+      placements:
+        - number: 1
+          boundary_status: allocated
+          regions:
+            - {page: 1, left: 0.07, top: 0.20, right: 0.93, bottom: 0.70}
+          qr_regions: []
+```
+
+Each placement describes one printed occurrence of the question. A repeated
+question or one that expands into several printed questions has multiple
+placements. Stable `question_id` values associate renderer output with YAML
+entries, including group members. The generator checks that each question's
+placements agree across copies where it appears; differing question or QR bounds
+fail generation rather than saving ambiguous shared coordinates. This includes
+changes in printed question numbers. Duplicate question IDs are rejected.
+
+Pages are numbered from 1. Bounds are fractions of the **full page**, measured
+from its top-left corner. `regions` include the entire `questions_per_page`
+allocation (prompt and writing space), plus a separate printable-area region for
+each `extra_pages` answer page. `qr_regions` describe the rendered QR image bounds
+when enabled. Apply scan alignment before using these coordinates; crop padding
+is a downstream choice and is not included in the stored bounds.
+
+Legacy `spacing` questions have `boundary_status: unsupported_legacy_spacing`;
+their question boundaries are not exported in this first version. QR positions
+and explicit `extra_pages` regions are still available. LaTeX and HTML generation
+do not export scan geometry. To retain historical geometry, keep the original
+replay YAML and PDF together: regenerating queries the current layout.
+
+Layout checks: `python -m unittest discover -s tests -p test_page_allocations.py`
+(Typst is required for geometry checks).

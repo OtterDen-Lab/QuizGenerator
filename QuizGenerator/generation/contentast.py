@@ -614,8 +614,34 @@ class Document(Container):
   #let question_num = counter("question")
   #let first-page-inset = state("first-page-inset", 0pt)
 
+  // Export geometry in page-relative coordinates for aligned scan cropping.
+  #let scan-region(kind, question_name, width, height, question_id: "", inset: 0pt) = context {
+    let position = here().position()
+    [#metadata((kind: kind, name: question_name, question_id: question_id,
+      number: question_num.get().first(), page: position.page,
+      left: (position.x - inset) / page.width,
+      top: (position.y - inset) / page.height,
+      right: (position.x - inset + width) / page.width,
+      bottom: (position.y - inset + height) / page.height,
+    )) <scan-layout>]
+  }
+  #let scan-qr(qr_code, question_name, question_id) = {
+    let graphic = image(qr_code, width: 2cm, format: "svg")
+    context {
+      let size = measure(graphic)
+      box[#scan-region("qr", question_name, size.width, size.height, question_id: question_id)#graphic]
+    }
+  }
+  #let scan-answer-page(question_name, question_id) = context {
+    let margins = page.margin
+    let bottom = if type(margins) == dictionary { margins.at("bottom", default: margins.at("y", default: margins.at("rest", default: 0pt))) } else { margins }
+    let right = if type(margins) == dictionary { margins.at("right", default: margins.at("x", default: margins.at("rest", default: 0pt))) } else { margins }
+    scan-region("answer", question_name, page.width - right - here().position().x,
+      page.height - bottom - here().position().y, question_id: question_id)
+  }
+
   #let question(points, content, spacing: 3cm, qr_code: none, reserve_height: none, pdf_aid: none,
-    questions_per_page: none, extra_pages: 0, question_name: "") = {
+    questions_per_page: none, extra_pages: 0, question_name: "", question_id: "") = {
     if questions_per_page != none {
       context {
         let margins = page.margin
@@ -629,7 +655,7 @@ class Document(Container):
         let prompt = [
           *Question #context question_num.display():* (#points #if points == 1 [point] else [points])
           #grid(columns: (1fr, auto), gutter: 1em)[#content][
-            #if qr_code != none { image(qr_code, width: 2cm, format: "svg") }
+            #if qr_code != none { scan-qr(qr_code, question_name, question_id) }
           ]
           #if pdf_aid != none { pdf_aid }
         ]
@@ -641,6 +667,7 @@ class Document(Container):
         block(width: 100%, height: height, above: 0pt, below: 0pt,
           breakable: false, inset: inset, stroke: (top: 1pt))[
             #context [#metadata((name: question_name, number: question_num.get().first(), height: height, position: here().position())) <question-allocation>]
+            #scan-region("answer", question_name, width, height, question_id: question_id, inset: inset)
             #prompt
           ]
       }
@@ -650,6 +677,7 @@ class Document(Container):
       #line(length: 100%, stroke: 1pt)
       #v(0cm)
       #question_num.step()
+      #context metadata((kind: "unsupported", name: question_name, question_id: question_id, number: question_num.get().first())) <scan-layout>
 
       *Question #context question_num.display():* (#points #if points == 1 [point] else [points])
       #v(0.0cm)
@@ -678,7 +706,7 @@ class Document(Container):
         ]
       ][
         #if qr_code != none {
-          image(qr_code, width: 2cm, format: "svg")
+          scan-qr(qr_code, question_name, question_id)
         }
       ]
       #if spacing >= 99cm and pdf_aid != none [
@@ -734,6 +762,7 @@ class Document(Container):
     if extra_pages > 0 {
       pagebreak(weak: true)
       for _ in range(extra_pages) {
+        scan-answer-page(question_name, question_id)
         box()
         pagebreak()
       }
@@ -1049,6 +1078,7 @@ class Question(Container):
       params.append(f"questions_per_page: {self.questions_per_page}")
     if self.extra_pages:
       params.append(f"extra_pages: {self.extra_pages}")
+    params.append(f"question_id: {json.dumps(getattr(self, 'question_id', None) or '')}")
     params.append(f"question_name: {json.dumps(self.name or str(self.question_number))}")
     if qr_param:
       params.append(qr_param)

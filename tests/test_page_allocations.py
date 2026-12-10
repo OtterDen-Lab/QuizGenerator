@@ -100,3 +100,34 @@ class PageAllocationTests(unittest.TestCase):
       allocations = [item["value"] for item in json.loads(result.stdout)]
       self.assertEqual([item["position"]["page"] for item in allocations], [1, 1, 2, 2])
       self.assertEqual([item["number"] for item in allocations], [1, 2, 3, 4])
+
+  @unittest.skipUnless(shutil.which("typst"), "Typst is required")
+  def test_scan_regions_include_writing_space_qr_and_extra_pages(self):
+    from QuizGenerator.generation.scan_layout import collect_scan_layout
+    svg = "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'><rect width='20' height='20'/></svg>"
+    source_text = Document.TYPST_HEADER + (
+      '#question(1, questions_per_page: 2, extra_pages: 2, '
+      f'qr_code: bytes("{svg}"), question_name: "First")[Hello]'
+      '#question(1, questions_per_page: 2, question_name: "Next")[Hello]'
+    )
+    with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as directory:
+      source = Path(directory) / "scan.typ"
+      source.write_text(source_text)
+      result = subprocess.run(
+        ["typst", "eval", "query(<scan-layout>)", "--in", str(source)],
+        capture_output=True, text=True, check=True,
+      )
+    first, second = collect_scan_layout(json.loads(result.stdout))["questions"]
+    self.assertEqual([r["page"] for r in first["regions"]], [1, 2, 3])
+    self.assertEqual(second["regions"][0]["page"], 4)
+    self.assertAlmostEqual(first["regions"][0]["bottom"], 0.5)
+    self.assertEqual(len(first["qr_regions"]), 1)
+    qr = first["qr_regions"][0]
+    answer = first["regions"][0]
+    self.assertGreater(qr["left"], answer["left"])
+    self.assertLess(qr["bottom"], answer["bottom"])
+    self.assertAlmostEqual(qr["right"] - qr["left"], 2 / 21.59)
+    for question in (first, second):
+      for region in question["regions"] + question["qr_regions"]:
+        self.assertLess(region["left"], region["right"])
+        self.assertLess(region["top"], region["bottom"])

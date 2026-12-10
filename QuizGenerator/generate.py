@@ -2,6 +2,7 @@
 import copy
 import importlib
 import importlib.metadata
+import json
 import logging
 import os
 import random
@@ -1017,7 +1018,7 @@ def upload_quiz_to_canvas(
   return canvas_quiz
 
 
-def generate_typst(typst_text, remove_previous=False, name_prefix=None) -> bool:
+def generate_typst(typst_text, remove_previous=False, name_prefix=None, *, layout_output=None) -> bool:
   """
   Generate PDF from Typst source code.
 
@@ -1027,6 +1028,7 @@ def generate_typst(typst_text, remove_previous=False, name_prefix=None) -> bool:
     typst_text: The Typst source code to compile
     remove_previous: Whether to remove the 'out' directory before generating
     name_prefix: Optional prefix for the temporary filename (e.g., quiz name)
+    layout_output: Optional dictionary populated with final scan geometry and PDF filename
   """
   if remove_previous:
     if os.path.exists('out'):
@@ -1053,10 +1055,10 @@ def generate_typst(typst_text, remove_previous=False, name_prefix=None) -> bool:
     shutil.copy(temp_typ_path, os.path.join("out", "debug", debug_name))
 
     # Query performs layout and allocation assertions before writing a PDF.
-    if re.search(r"questions_per_page:\s*[0-9]+", typst_text):
+    if layout_output is not None or re.search(r"questions_per_page:\s*[0-9]+", typst_text):
       try:
         preflight = subprocess.run(
-          ['typst', 'eval', 'query(<question-allocation>)', '--root', '/', '--in', temp_typ_path],
+          ['typst', 'eval', 'query(<scan-layout>)', '--root', '/', '--in', temp_typ_path],
           capture_output=True, text=True, timeout=30,
         )
       except subprocess.TimeoutExpired:
@@ -1065,6 +1067,10 @@ def generate_typst(typst_text, remove_previous=False, name_prefix=None) -> bool:
       if preflight.returncode:
         log.error("Typst allocation preflight failed: %s", preflight.stderr)
         return False
+
+      if layout_output is not None:
+        from QuizGenerator.generation.scan_layout import collect_scan_layout
+        layout_output.update(collect_scan_layout(json.loads(preflight.stdout)))
 
     # Compile with typst
     output_pdf = os.path.join(os.getcwd(), 'out', os.path.basename(temp_typ_path).replace('.typ', '.pdf'))
@@ -1087,6 +1093,8 @@ def generate_typst(typst_text, remove_previous=False, name_prefix=None) -> bool:
       p.kill()
       p.communicate()
       return False
+    if layout_output is not None:
+      layout_output["pdf"] = os.path.basename(output_pdf)
   return True
 
 
@@ -1260,7 +1268,12 @@ def generate_quiz(
   copy_count = max(num_pdfs, num_htmls)
   generated_html_paths: list[str] = []
 
-  for quiz in quizzes:
+  for quiz_index, quiz in enumerate(quizzes):
+    if replay_exam_dicts is not None:
+      # Positions from previous runs must never masquerade as this run's output.
+      replay_exam_dicts[quiz_index].pop("scan_layout", None)
+      for entry in _iter_question_entries(replay_exam_dicts[quiz_index]):
+        entry.pop("scan_layout", None)
 
     for i in range(copy_count):
       log.debug(f"Generating copy {i+1}/{copy_count}")
@@ -1293,8 +1306,17 @@ def generate_quiz(
             embed_images_typst=embed_images_typst,
             show_pdf_aids=show_pdf_aids
           )
-          if not generate_typst(typst_text, remove_previous=(i == 0), name_prefix=quiz.name):
+          layout = {}
+          if not generate_typst(typst_text, remove_previous=(i == 0), name_prefix=quiz.name,
+                                layout_output=layout):
             raise QuizGenError("PDF generation failed (Typst).")
+          from QuizGenerator.generation.scan_layout import attach_shared_scan_layout
+          try:
+            attach_shared_scan_layout(
+              list(_iter_question_entries(replay_exam_dicts[quiz_index])), layout,
+            )
+          except ValueError as exc:
+            raise QuizGenError(str(exc)) from exc
         else:
           latex_text = quiz_doc.render_latex()
           if not generate_latex(latex_text, remove_previous=(i == 0), name_prefix=quiz.name):

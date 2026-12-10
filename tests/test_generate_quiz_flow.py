@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+import yaml
 
 import QuizGenerator.generate as generate_module
 
@@ -46,13 +47,27 @@ def test_generate_quiz_typst_passes_expected_options(monkeypatch, tmp_path):
     yaml_path = tmp_path / "quiz.yaml"
     _write_minimal_yaml(yaml_path)
 
+    yaml_path.write_text(yaml.safe_dump({
+        "name": "Test Quiz", "scan_layout": {"copies": ["stale"]},
+        "questions": [{"name": "Example", "question_id": "test-id",
+                       "scan_layout": {"stale": True}}],
+    }))
     dummy_quiz = _DummyQuiz(name="Typst Quiz")
     monkeypatch.setattr(
         generate_module,
         "Quiz",
         SimpleNamespace(from_exam_dicts=lambda exam_dicts, source_path=None: [dummy_quiz]),
     )
-    typst_mock = Mock(return_value=True)
+    rendered_question = {
+        "question_id": "test-id", "number": 1, "boundary_status": "allocated",
+        "regions": [{"page": 1, "top": 0.2, "bottom": 0.7}], "qr_regions": [],
+    }
+
+    def compile_with_layout(*args, layout_output, **kwargs):
+        layout_output.update(pdf="test.pdf", questions=[rendered_question])
+        return True
+
+    typst_mock = Mock(side_effect=compile_with_layout)
     bundle_mock = Mock(return_value="out/quiz_bundle.zip")
     collect_mock = Mock(return_value=["out/test.pdf"])
     monkeypatch.setattr(generate_module, "generate_typst", typst_mock)
@@ -94,10 +109,19 @@ def test_generate_quiz_typst_passes_expected_options(monkeypatch, tmp_path):
         "typst-source",
         remove_previous=True,
         name_prefix="Typst Quiz",
+        layout_output={"pdf": "test.pdf", "questions": [rendered_question]},
     )
     bundle_mock.assert_called_once()
     replay_path = tmp_path / "out" / "quiz_replay.yaml"
     assert replay_path.exists()
+    exam = yaml.safe_load(replay_path.read_text())
+    assert "scan_layout" not in exam
+    layout = exam["questions"][0]["scan_layout"]
+    assert layout["version"] == 1
+    assert layout["coordinates"] == "page_fraction_top_left"
+    assert layout["placements"] == [{
+        key: value for key, value in rendered_question.items() if key != "question_id"
+    }]
 
 
 def test_generate_quiz_latex_failure_raises_quizgen_error(monkeypatch, tmp_path):
