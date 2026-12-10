@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -292,9 +293,13 @@ def banks_command(
     debug: bool = typer.Option(False, "--debug"),
     status: bool = typer.Option(False, "--status", help="Read-only: show which banks would be reused, created, or grown."),
     audit: bool = typer.Option(False, "--audit", help="Read-only: inventory all course banks, quiz usage, and roll-forward candidates; no YAML required."),
-    json_output: Path | None = typer.Option(None, "--json-output", help="Save the audit inventory as JSON."),
+    json_output: Path | None = typer.Option(None, "--json-output", help="Save the audit inventory or roll-forward plan/journal as JSON."),
+    roll_forward: bool = typer.Option(False, "--roll-forward", help="Review one batch of bank-group replacements in unpublished quizzes."),
+    quiz_ids: list[int] | None = typer.Option(None, "--quiz-id", help="Limit roll-forward to these quiz IDs; repeat to select several."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Plan roll-forward without asking for approval or writing to Canvas."),
 ) -> None:
-    """Prepare current-version question banks without creating a quiz."""
+    """Prepare banks, audit usage, or review unpublished quiz roll-forward."""
+    from QuizGenerator.bank_roll_forward import RollForwardError
     from QuizGenerator.qti_export import QtiExportError, QtiUploadError
     from QuizGenerator.question_banks import (
         prepare_question_banks,
@@ -302,20 +307,25 @@ def banks_command(
     )
 
     with _quizgen_error_boundary():
-        if status and audit:
-            raise QuizGenError("Choose either --status or --audit.")
-        if not audit and quiz_yaml is None:
-            raise QuizGenError("--yaml is required unless --audit is used.")
-        if audit and quiz_yaml is not None:
-            raise QuizGenError("--audit scans existing quizzes in the course; omit --yaml.")
-        if json_output is not None and not audit:
-            raise QuizGenError("--json-output requires --audit.")
+        if sum((status, audit, roll_forward)) > 1:
+            raise QuizGenError("Choose one of --status, --audit, or --roll-forward.")
+        if not (audit or roll_forward) and quiz_yaml is None:
+            raise QuizGenError("--yaml is required unless --audit or --roll-forward is used.")
+        if (audit or roll_forward) and quiz_yaml is not None:
+            raise QuizGenError("Course audit/roll-forward scans existing quizzes; omit --yaml.")
+        if json_output is not None and not (audit or roll_forward):
+            raise QuizGenError("--json-output requires --audit or --roll-forward.")
+        if (quiz_ids or dry_run) and not roll_forward:
+            raise QuizGenError("--quiz-id and --dry-run require --roll-forward.")
         env = str(Path(env).expanduser())
         _configure_runtime(env=env, debug=debug)
         canvas = CanvasInterface(prod=prod, env_path=env)
         course = canvas.get_course(course_id=course_id)
         try:
-            if audit:
+            if roll_forward:
+                _roll_forward_banks(course.course, bank_size=bank_size, quiz_ids=quiz_ids,
+                                    dry_run=dry_run, json_output=json_output)
+            elif audit:
                 from QuizGenerator.bank_audit import (
                     audit_question_banks,
                     format_bank_audit,
@@ -343,8 +353,51 @@ def banks_command(
                         typer.echo("  Configuration: " + json.dumps(row["configuration"], sort_keys=True))
             else:
                 prepare_question_banks(quiz_yaml, course.course, size=bank_size)
-        except (QtiExportError, QtiUploadError) as exc:
+        except (QtiExportError, QtiUploadError, RollForwardError, OSError) as exc:
             raise QuizGenError(str(exc)) from exc
+
+
+def _roll_forward_banks(course, *, bank_size, quiz_ids, dry_run, json_output):
+    from QuizGenerator.bank_audit import audit_question_banks
+    from QuizGenerator.bank_roll_forward import (
+        apply_roll_forward,
+        check_journal_path,
+        format_roll_forward_plan,
+        prepare_roll_forward,
+    )
+
+    audit = audit_question_banks(course, minimum_size=bank_size)
+    plan = prepare_roll_forward(course, audit, quiz_ids=quiz_ids)
+    typer.echo(format_roll_forward_plan(plan))
+    if json_output is not None:
+        destination = json_output.expanduser()
+        check_journal_path(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(json.dumps({"plan": plan, "status": "dry_run" if dry_run else "planned",
+                                           "quizzes": []}, indent=2) + "\n", encoding="utf-8")
+    if plan["blocked_reason"]:
+        raise QuizGenError(plan["blocked_reason"])
+    if dry_run or not plan["eligible"]:
+        typer.echo("No Canvas changes made.")
+        return
+    journal_path = json_output.expanduser() if json_output else Path("out") / (
+        "bank-roll-forward-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ") + ".json"
+    )
+    typer.echo(f"Recovery journal: {journal_path}")
+    quiz_count = len(plan["snapshots"])
+    quiz_label = "quiz" if quiz_count == 1 else "quizzes"
+    if not typer.confirm(f"Replace {len(plan['eligible'])} groups across {quiz_count} unpublished {quiz_label}?", default=False):
+        typer.echo("Cancelled. No Canvas changes made.")
+        return
+    result = apply_roll_forward(course, plan, journal_path)
+    for quiz in result["quizzes"]:
+        mappings = ", ".join(f"{old} → {new}" for old, new in quiz["created"].items())
+        typer.echo(f"Quiz {quiz['quiz_id']}: {quiz['status']}" + (f" (groups {mappings})" if mappings else ""))
+        if quiz["error"]:
+            typer.echo(f"  {quiz['error']}")
+    typer.echo(f"Recovery journal saved to {journal_path}")
+    if result["status"] != "complete":
+        raise QuizGenError("Roll-forward stopped. Inspect the recovery journal before retrying; partial changes may require manual review.")
 
 
 @app.command("practice")

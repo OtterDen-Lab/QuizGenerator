@@ -144,3 +144,56 @@ def test_banks_invalid_modes_fail_before_connecting(monkeypatch):
         result = CliRunner().invoke(typer_cli.app, ["banks", "--course-id", "33852", *extra])
         assert result.exit_code == 1, result.output
     connect.assert_not_called()
+
+
+def test_roll_forward_batches_confirmation_and_honors_dry_run(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+
+    import QuizGenerator.bank_roll_forward as rolling
+
+    monkeypatch.setattr(typer_cli, "_configure_runtime", Mock())
+    canvas = Mock()
+    monkeypatch.setattr(typer_cli, "CanvasInterface", Mock(return_value=canvas))
+    monkeypatch.setattr("QuizGenerator.bank_audit.audit_question_banks", Mock(return_value={"complete": True}))
+    plan = {"course_id": 3, "target_version": "0.34.3", "eligible": [{"group_id": 1}, {"group_id": 2}],
+            "skipped": [], "snapshots": {"7": {}}, "blocked_reason": None}
+    prepare = Mock(return_value=plan)
+    monkeypatch.setattr(rolling, "prepare_roll_forward", prepare)
+    monkeypatch.setattr(rolling, "format_roll_forward_plan", lambda _: "Concrete batch plan")
+    apply = Mock(return_value={"status": "complete", "quizzes": [
+        {"quiz_id": 7, "status": "updated", "created": {"1": 10, "2": 11}, "error": None}]})
+    monkeypatch.setattr(rolling, "apply_roll_forward", apply)
+    path = tmp_path / "journal.json"
+    args = ["banks", "--roll-forward", "--course-id", "3", "--quiz-id", "7", "--json-output", str(path)]
+    runner = CliRunner()
+    dry = runner.invoke(typer_cli.app, [*args, "--dry-run"])
+    assert dry.exit_code == 0, dry.output
+    assert "Replace 2 groups" not in dry.output
+    apply.assert_not_called()
+    declined = runner.invoke(typer_cli.app, args, input="n\n")
+    assert declined.exit_code == 0
+    assert declined.output.count("Replace 2 groups across 1 unpublished quiz?") == 1
+    apply.assert_not_called()
+    accepted = runner.invoke(typer_cli.app, args, input="y\n")
+    assert accepted.exit_code == 0, accepted.output
+    assert accepted.output.count("Replace 2 groups across 1 unpublished quiz?") == 1
+    apply.assert_called_once_with(canvas.get_course.return_value.course, plan, path)
+    assert prepare.call_args.kwargs["quiz_ids"] == [7]
+
+
+def test_roll_forward_never_confirms_empty_or_blocked_plans(monkeypatch):
+    from unittest.mock import Mock
+
+    import QuizGenerator.bank_roll_forward as rolling
+
+    monkeypatch.setattr("QuizGenerator.bank_audit.audit_question_banks", Mock(return_value={}))
+    plan = {"eligible": [], "snapshots": {}, "blocked_reason": None}
+    monkeypatch.setattr(rolling, "prepare_roll_forward", Mock(return_value=plan))
+    monkeypatch.setattr(rolling, "format_roll_forward_plan", lambda _: "No eligible changes")
+    confirm = Mock(side_effect=AssertionError("Must not ask"))
+    monkeypatch.setattr(typer_cli.typer, "confirm", confirm)
+    apply = Mock()
+    monkeypatch.setattr(rolling, "apply_roll_forward", apply)
+    typer_cli._roll_forward_banks(Mock(), bank_size=100, quiz_ids=None, dry_run=False, json_output=None)
+    confirm.assert_not_called()
+    apply.assert_not_called()

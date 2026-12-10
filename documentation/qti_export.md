@@ -279,13 +279,85 @@ availability also remains uncertain when unknown uses could exceed capacity.
 Incomplete scans exit with code 1 after writing available JSON results. Completed
 audits exit with code 0, regardless of findings.
 
-Future work: use a reviewed audit inventory to plan selective quiz updates.
-Canvas's group update endpoint does not accept a replacement bank ID, so group
-replacement and preservation of order/points/pick count need separate validation,
-including behavior for published quizzes and existing submissions.
+## Roll forward an unpublished quiz
+
+Prepare the new-version banks first using `quizgen banks --yaml ...`. Roll-forward
+only uses existing, verified replacements; it does not generate missing banks.
+Start with a single unpublished quiz in test Canvas:
+
+```sh
+quizgen banks --roll-forward --course-id 33852 --quiz-id 161452 --dry-run
+```
+
+Omit `--dry-run` to review the concrete plan and receive **one confirmation for
+the entire eligible batch**:
+
+```sh
+quizgen banks --roll-forward --course-id 33852 --quiz-id 161452 \
+  --json-output out/roll-forward.json
+```
+
+Use an actual unpublished quiz ID. Add `--prod` for production Canvas. Repeat
+`--quiz-id` to select several quizzes; omit it to plan all eligible unpublished
+quizzes in the course. `--dry-run` never writes to Canvas and does not prompt.
+There is no per-bank confirmation or automatic approval flag. `--roll-forward`
+is a separate `banks` mode; it cannot be combined with `--yaml`, `--audit`, or
+`--status`, and is not yet an option on `generate`.
+
+The plan lists old/new bank names and IDs, quiz/group IDs, pick counts, points,
+and skip reasons. It is constructed after one course audit, with additional
+read-only checks on eligible quizzes before approval. Incomplete audits block
+updates. Published quizzes, unknown publication states, student attempts,
+unverified source links, missing/ambiguous/undersized replacements, stale group
+metadata, and bank groups containing embedded questions are excluded. Preview
+submissions are allowed. A known active source bank with too few questions can
+be replaced when its new-version bank is sufficient. Unlisted/deleted sources
+without a verified identity are not repaired by guessing a replacement.
+
+After the batch confirmation, each quiz is revalidated against the reviewed
+snapshot. Replacement bank metadata/capacity and unpublished/submission state
+are checked again. Canvas's group update endpoint does not accept a new bank ID,
+so the operation:
+
+1. Creates replacement groups with the original name, pick count, and points.
+2. Reorders the complete quiz, including standalone questions, to stage each
+   replacement immediately before its original.
+3. Reads back and verifies replacement metadata and staged order, retaining all
+   originals until verification succeeds.
+4. Deletes the original groups, applies the final order, and verifies group
+   references, question membership, question count, points, and quiz settings.
+
+Groups receive new IDs. Quizzes stay unpublished; banks are never deleted or
+modified. Other inline groups and standalone questions retain their order and
+membership. Preserving full root order requires reading the selected quizzes'
+question metadata in addition to the lightweight audit. No quiz notifications
+or publishing settings are explicitly changed by this operation.
+
+The default recovery journal is
+`out/bank-roll-forward-TIMESTAMP.json`; `--json-output` selects its path instead.
+It records the reviewed plan/snapshots, last requested operation phase, old/new group
+IDs, verified deletions, and per-quiz results. The journal is written before
+Canvas mutations and after each phase. With `--dry-run`, optional JSON output
+contains the plan only. Declining the batch prompt makes no Canvas changes.
+
+The batch stops on the first execution failure. Before deletion begins, known
+staged groups are removed and the original state is verified when possible.
+After deletion has been attempted, verified replacements are retained and the
+result is marked `manual_review_required`; an uncertain create response also
+requires review because the server may have created a group without returning
+its ID. Earlier completed quizzes remain updated. Failed batches exit with
+code 1. Unfinished journals are protected from being overwritten; select a new
+output path after review. Inspect the journal and quiz before retrying; automatic resume or
+rollback after original deletion is not implemented.
+
+Canvas provides no transaction or quiz edit lock for these calls. Temporary
+additional groups exist during staging, so do not edit or publish affected
+quizzes while the command runs. The tool rechecks publication/submission state
+throughout, but cannot eliminate concurrent changes between requests. Validate
+the workflow on one unpublished test quiz before using a larger batch.
 
 Run the bank and QTI regression checks with:
 
 ```sh
-python -m pytest tests/test_bank_audit.py tests/test_question_banks.py tests/test_qti_export.py tests/test_canvas_ordering.py tests/test_canvas_payloads.py
+python -m pytest tests/test_bank_roll_forward.py tests/test_bank_audit.py tests/test_question_banks.py tests/test_qti_export.py tests/test_canvas_ordering.py tests/test_canvas_payloads.py
 ```
