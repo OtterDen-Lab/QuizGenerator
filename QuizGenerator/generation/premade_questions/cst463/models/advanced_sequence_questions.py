@@ -27,8 +27,8 @@ def softmax(scores):
   return e / e.sum(axis=-1, keepdims=True)
 
 
-class PrintResponseBox(ca.Leaf):
-  """A full-width writing box that fits its surrounding print column."""
+class PrintResponseSpace(ca.Leaf):
+  """An unruled writing area for a scalar, vector, or matrix response."""
 
   def __init__(self, label, components):
     super().__init__(label)
@@ -36,16 +36,16 @@ class PrintResponseBox(ca.Leaf):
     self.components = components
 
   def render_typst(self, **kwargs):
-    height = "1.4cm" if self.components > 1 else "1.1cm"
+    height = "1.5cm" if self.components > 1 else "1.1cm"
     return (
-      f"#block(width: 100%, height: {height}, stroke: 0.5pt, inset: 7pt)["
+      f"#block(width: 100%, height: {height}, above: 0.1cm, below: 0pt)["
       f"{self.label.render('typst', **kwargs)} = ]"
     )
 
   def render_latex(self, **kwargs):
     return (
-      r"\noindent\fbox{\parbox{0.93\linewidth}{"
-      + self.label.render("latex", **kwargs) + r" = \vspace{1cm}}}\par\medskip"
+      r"\noindent\parbox{0.93\linewidth}{"
+      + self.label.render("latex", **kwargs) + r" = \vspace{1.2cm}}\par\medskip"
     )
 
   def render_html(self, **kwargs):
@@ -55,8 +55,19 @@ class PrintResponseBox(ca.Leaf):
     return ""
 
 
-def answer_table(body, groups):
-  """One Canvas input and one roomy print response box per vector."""
+class PrintAnswerTable(ca.Table):
+  """A compact answer table with room to write in each row."""
+
+  def render_typst(self, **kwargs):
+    return super().render_typst(**kwargs).replace(
+      "  align: left,", "  align: left,\n  inset: (x: 8pt, y: 12pt),").replace(
+        f"columns: {len(self.headers)},",
+        "columns: (auto, 1fr)," if len(self.headers) == 2 else "columns: (auto, 1fr, 1fr),"
+      ).replace("#box(table(", "#block(width: 100%, table(")
+
+
+def answer_table(body, groups, *, tabular=False):
+  """One Canvas input and one unruled print writing area per vector."""
   answers, rows, print_prompts = [], [], []
   for label, values in groups:
     values = np.atleast_1d(values)
@@ -65,9 +76,15 @@ def answer_table(body, groups):
     answers.append(answer)
     label_element = ca.Equation(label, inline=True)
     rows.append([label_element, answer])
-    print_prompts.append(PrintResponseBox(label, len(values)))
+    print_prompts.append(PrintResponseSpace(label, len(values)))
   body.add_element(ca.OnlyHtml([ca.Table(data=rows)]))
-  body.add_element(ca.OnlyLatex(print_prompts))
+  if tabular:
+    body.add_element(ca.OnlyLatex([PrintAnswerTable(
+      headers=["Quantity", "Answer"],
+      data=[[ca.Equation(label, inline=True), "                              "] for label, _ in groups],
+    )]))
+  else:
+    body.add_element(ca.OnlyLatex(print_prompts))
   return answers
 
 
@@ -80,7 +97,7 @@ def matrix_answer(body, label, values):
     ca.Table(data=grid, padding=True),
   ]))
   body.add_element(ca.OnlyLatex([
-    PrintResponseBox(label, values.size),
+    PrintResponseSpace(label, values.size),
   ]))
   return [answer for row in grid for answer in row]
 
@@ -238,24 +255,27 @@ class TransformerFinishBlock(NumericalExercise):
       "γ = 1 and shift β = 0. Vectors shown in the table are column vectors. "
       "Call the result of the first add-and-norm u, and the final token vector x′.",
     ])])
-    body.add_element(ca.Equation(r"u = \mathrm{LayerNorm}(x+a)"))
     names = [("x", ctx.x), ("a", ctx.a)]
     groups = [("x+a", ctx.residual), ("u", ctx.u)]
     if ctx.full_block:
-      body.add_element(ca.Equation(r"x' = \mathrm{LayerNorm}(u + W_2\mathrm{ReLU}(W_1u+b_1)+b_2)"))
       names += [("W_1", ctx.W1), ("b_1", ctx.b1), ("W_2", ctx.W2), ("b_2", ctx.b2)]
       groups += [("W_1u+b_1", ctx.pre), (r"\mathrm{ReLU}(W_1u+b_1)", ctx.relu),
                  (r"\mathrm{FFN}(u)", ctx.ffn), (r"u+\mathrm{FFN}(u)", ctx.second), ("x'", ctx.z)]
-    # Two horizontal groups keep the matrices readable without six tall rows.
-    for group in (names[:2], names[2:]):
-      if group:
-        body.add_element(ca.Table(
-          headers=[ca.Equation(n, inline=True) for n, _ in group],
-          data=[[mat(v.reshape(-1, 1) if v.ndim == 1 else v) for _, v in group]],
-        ))
-    body.add_element(ca.Paragraph(["Give the following intermediate vectors and the normalized result:"]))
+    # Keep all given values on one row, ahead of the formulas and working space.
+    body.add_element(ca.Table(
+      headers=[ca.Equation(n, inline=True) for n, _ in names],
+      data=[[mat(v.reshape(-1, 1) if v.ndim == 1 else v) for _, v in names]],
+    ))
+    body.add_element(ca.Paragraph([ca.Equation(r"u = \mathrm{LayerNorm}(x+a)", inline=True)]))
+    if ctx.full_block:
+      body.add_element(ca.Paragraph([ca.Equation(
+        r"x' = \mathrm{LayerNorm}(u + W_2\mathrm{ReLU}(W_1u+b_1)+b_2)", inline=True)]))
+    body.add_element(ca.Paragraph([
+      "Give the following intermediate vectors and the normalized result. "
+      "Write each vector in component order; row-vector notation is fine in the answer table.",
+    ]))
     cls.precision(body)
-    return body, answer_table(body, groups)
+    return body, answer_table(body, groups, tabular=True)
 
   @classmethod
   def _build_explanation(cls, ctx):
@@ -355,7 +375,7 @@ class LanguageModelPerplexity(NumericalExercise):
     ]))
     cls.precision(body)
     return body, answer_table(body, [(f"\\text{{Loss at position {i + 1}}}", v) for i, v in enumerate(ctx.losses)] +
-                              [(r"\text{Mean loss } L", ctx.loss), (r"\text{Perplexity}", ctx.perplexity)])
+                              [(r"\text{Mean loss } L", ctx.loss), (r"\text{Perplexity}", ctx.perplexity)], tabular=True)
 
   @classmethod
   def _build_explanation(cls, ctx):
@@ -438,12 +458,10 @@ class QLearningWalkthrough(NumericalExercise):
       answers.extend(pair)
       rows.append([i, *pair])
     body.add_element(ca.OnlyHtml([ca.Table(headers=["Step", "Target", "Updated Q-value"], data=rows)]))
-    body.add_element(ca.OnlyLatex([
-      ca.SideBySide(
-        ca.Section([ca.Paragraph([f"Step {i}: target ="]) for i in range(1, len(rows) + 1)]),
-        ca.Section([ca.Paragraph([f"Step {i}: updated Q-value ="]) for i in range(1, len(rows) + 1)]),
-      ),
-    ]))
+    body.add_element(ca.OnlyLatex([PrintAnswerTable(
+      headers=["Step", "Target", "Updated Q-value"],
+      data=[[i, "                    ", "                              "] for i in range(1, len(rows) + 1)],
+    )]))
     return body, answers
 
   @classmethod
@@ -538,11 +556,12 @@ class SelfAttentionForwardPass(NumericalExercise):
     positions = ", ".join(str(i + 1) for i in ctx.positions)
     body = ca.Section([ca.Paragraph([
       "Each row of X is a token embedding. Compute Q, K, V, then the attention "
-      f"weights and output at position(s) {positions}. "
+      f"weights and output for token position(s) {positions} (numbered starting at 1). "
       + ("Use a causal mask: each position can attend to itself and earlier positions. "
          if ctx.masked else "Use unmasked scaled dot-product self-attention. ")
       + "Fill in the matrices below. Rows correspond to token positions; "
-      "x′ is the new context-aware vector at the requested position.",
+      "For each requested position i, use row i of Q as the query against the rows of K. "
+      "List attention weights in source-token order, then compute x′ᵢ as their weighted sum of the rows of V.",
     ])])
     names = ("X", "W_Q", "W_K", "W_V")
     body.add_element(ca.Table(headers=[ca.Equation(n, inline=True) for n in names],
@@ -552,7 +571,7 @@ class SelfAttentionForwardPass(NumericalExercise):
     for name in ("Q", "K", "V"):
       answers.extend(matrix_answer(body, name, ctx[name]))
     for i in ctx.positions:
-      body.add_element(ca.Paragraph([f"Attention at position {i + 1}"]))
+      body.add_element(ca.Paragraph([f"Use the query for token {i + 1} (row {i + 1} of Q):"]))
       answers.extend(matrix_answer(body, r"\text{Attention weights}", ctx.weights[i]))
       answers.extend(matrix_answer(body, f"x'_{{{i + 1}}}", ctx.output[i]))
     return body, answers

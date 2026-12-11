@@ -677,7 +677,7 @@ class Document(Container):
       #line(length: 100%, stroke: 1pt)
       #v(0cm)
       #question_num.step()
-      #context metadata((kind: "unsupported", name: question_name, question_id: question_id, number: question_num.get().first())) <scan-layout>
+      #context [#metadata((kind: "unsupported", name: question_name, question_id: question_id, number: question_num.get().first())) <scan-layout>]
 
       *Question #context question_num.display():* (#points #if points == 1 [point] else [points])
       #v(0.0cm)
@@ -830,18 +830,20 @@ class Document(Container):
       typst += '\n#import "@preview/based:0.2.0": base64\n'
 
     # Add title and name line using grid for proper alignment
-    typst += f"\n#grid(\n"
+    typst += "\n#let quiz-heading = block(above: 0pt, below: 0pt)[\n#grid(\n"
     typst += f"  columns: (1fr, auto),\n"
     typst += f"  align: (left, right),\n"
     typst += f"  [#text(size: 14pt, weight: \"bold\")[{self.title}]],\n"
     typst += f"  [Name: #fillline(width: 5cm)]\n"
     typst += f")\n"
     typst += f"#v(0.5cm)\n"
-    # Record the space consumed by the title before allocating first-page boxes.
-    typst += ('#context { let margins = page.margin; '
-              'let top = if type(margins) == dictionary { '
-              'margins.at("top", default: margins.at("y", default: margins.at("rest", default: 0pt))) '
-              '} else { margins }; first-page-inset.update(here().position().y - top) }\n')
+    typst += "]\n"
+    # Measure the heading independently of its eventual page position. A contextual
+    # marker can move with the first question and incorrectly report a zero inset.
+    typst += ('#layout(size => context {\n'
+              '  first-page-inset.update(measure(quiz-heading, width: size.width).height + par.spacing.to-absolute())\n'
+              '  quiz-heading\n'
+              '})\n')
 
     # Render all elements
     typst += "".join(element.render(OutputFormat.TYPST, **kwargs) for element in self.elements)

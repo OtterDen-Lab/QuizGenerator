@@ -102,6 +102,54 @@ class PageAllocationTests(unittest.TestCase):
       self.assertEqual([item["number"] for item in allocations], [1, 2, 3, 4])
 
   @unittest.skipUnless(shutil.which("typst"), "Typst is required")
+  def test_full_page_questions_start_below_heading_on_page_one(self):
+    from QuizGenerator.generation import contentast as ca
+    for title in ("Exam", "Attention, Transformers, and Reinforcement Learning " * 3):
+      with self.subTest(title=title):
+        document = Document(title=title)
+        for number in range(3):
+          document.add_element(ca.Question(
+            body=ca.Section([ca.Paragraph(["Show your work."])]),
+            explanation=ca.Section(), questions_per_page=1,
+            name=str(number), show_pdf_aids=False,
+          ))
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as directory:
+          source = Path(directory) / "quiz.typ"
+          source.write_text(document.render("typst"))
+          result = subprocess.run(
+            ["typst", "eval", "query(<question-allocation>)", "--in", str(source)],
+            capture_output=True, text=True, check=True,
+          )
+          allocations = [item["value"] for item in json.loads(result.stdout)]
+          self.assertEqual([item["position"]["page"] for item in allocations], [1, 2, 3])
+          self.assertEqual([item["number"] for item in allocations], [1, 2, 3])
+
+  @unittest.skipUnless(shutil.which("typst"), "Typst is required")
+  def test_scan_layout_for_legacy_and_allocated_questions(self):
+    from QuizGenerator.generation.scan_layout import collect_scan_layout
+    source_text = Document.TYPST_HEADER + (
+      '#question(1, question_name: "Legacy", question_id: "legacy")[Hello]'
+      '#question(1, questions_per_page: 2, question_name: "Allocated", '
+      'question_id: "allocated")[Hello]'
+    )
+    with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as directory:
+      source = Path(directory) / "scan.typ"
+      source.write_text(source_text)
+      result = subprocess.run(
+        ["typst", "eval", "query(<scan-layout>)", "--in", str(source)],
+        capture_output=True, text=True, check=True,
+      )
+    legacy, allocated = collect_scan_layout(json.loads(result.stdout))["questions"]
+    self.assertEqual(legacy["question_id"], "legacy")
+    self.assertEqual(legacy["number"], 1)
+    self.assertEqual(legacy["boundary_status"], "unsupported_legacy_spacing")
+    self.assertEqual(legacy["regions"], [])
+    self.assertEqual(allocated["question_id"], "allocated")
+    self.assertEqual(allocated["number"], 2)
+    self.assertEqual(allocated["boundary_status"], "allocated")
+    self.assertEqual(len(allocated["regions"]), 1)
+
+  @unittest.skipUnless(shutil.which("typst"), "Typst is required")
   def test_scan_regions_include_writing_space_qr_and_extra_pages(self):
     from QuizGenerator.generation.scan_layout import collect_scan_layout
     svg = "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'><rect width='20' height='20'/></svg>"
