@@ -916,6 +916,7 @@ class Question(abc.ABC):
         inline_body_answers
       )
 
+      ca.assign_answer_slots(answers)
       can_be_numerical = self._can_be_numerical_from_answers(answers)
 
       if self.AUTO_ENTRY_WARNINGS:

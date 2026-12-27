@@ -33,11 +33,13 @@ if __package__ in {None, ""}:
   _quiz_module = importlib.import_module("QuizGenerator.generation.quiz")
   _review_html_module = importlib.import_module("QuizGenerator.generation.review_html")
   _iframe_export_module = importlib.import_module("QuizGenerator.generation.iframe_export")
+  _scan_layout_module = importlib.import_module("QuizGenerator.generation.scan_layout")
 else:
   _question_module = importlib.import_module(".generation.question", package=__package__)
   _quiz_module = importlib.import_module(".generation.quiz", package=__package__)
   _review_html_module = importlib.import_module(".generation.review_html", package=__package__)
   _iframe_export_module = importlib.import_module(".generation.iframe_export", package=__package__)
+  _scan_layout_module = importlib.import_module(".generation.scan_layout", package=__package__)
 
 Question = _question_module.Question
 QuestionGroup = _question_module.QuestionGroup
@@ -625,32 +627,7 @@ def _generate_short_id(length: int = 12) -> str:
   return uuid.uuid4().hex[:length]
 
 
-def _iter_question_entries(exam_dict: dict):
-  questions = exam_dict.get("questions")
-  if isinstance(questions, list):
-    for entry in questions:
-      if isinstance(entry, dict):
-        yield entry
-    return
-  if not isinstance(questions, dict):
-    return
-  for question_definitions in questions.values():
-    if not isinstance(question_definitions, dict):
-      continue
-    for q_name, q_data in question_definitions.items():
-      if q_name == "_config":
-        continue
-      if not isinstance(q_data, dict):
-        continue
-      group_config = q_data.get("_config", {}) or {}
-      if group_config.get("group", False):
-        for group_name, group_data in q_data.items():
-          if group_name == "_config":
-            continue
-          if isinstance(group_data, dict):
-            yield group_data
-      else:
-        yield q_data
+_iter_question_entries = _scan_layout_module.iter_question_entries
 
 
 def _annotate_exam_dicts_for_replay(exam_dicts: list[dict]) -> None:

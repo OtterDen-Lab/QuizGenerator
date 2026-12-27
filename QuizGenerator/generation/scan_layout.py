@@ -1,10 +1,42 @@
 """Serializable regions from the final Typst layout, for aligned exam scans."""
 
 
+def iter_question_entries(exam_dict: dict):
+  """Yield every question definition in a quiz YAML document, including group members."""
+  questions = exam_dict.get("questions")
+  if isinstance(questions, list):
+    for entry in questions:
+      if isinstance(entry, dict):
+        yield entry
+    return
+  if not isinstance(questions, dict):
+    return
+  for question_definitions in questions.values():
+    if not isinstance(question_definitions, dict):
+      continue
+    for q_name, q_data in question_definitions.items():
+      if q_name == "_config":
+        continue
+      if not isinstance(q_data, dict):
+        continue
+      group_config = q_data.get("_config", {}) or {}
+      if group_config.get("group", False):
+        for group_name, group_data in q_data.items():
+          if group_name == "_config":
+            continue
+          if isinstance(group_data, dict):
+            yield group_data
+      else:
+        yield q_data
+
+
 def collect_scan_layout(metadata: list[dict]) -> dict:
   questions = {}
   for item in metadata:
     value = item["value"]
+    if value["kind"] == "answer_slot":
+      # Answer positions depend on the seed; QuizGenerator.answer_layout computes them on demand.
+      continue
     number = value["number"]
     question = questions.setdefault(number, {
       "number": number, "name": value["name"], "question_id": value.get("question_id", ""), "regions": [], "qr_regions": [],

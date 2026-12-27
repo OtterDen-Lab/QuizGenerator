@@ -349,6 +349,23 @@ The `regenerate_from_metadata()` function returns:
 }
 ```
 
+### Answer Slots (JSON-safe)
+
+`answer_objects` holds Python objects. For storage or sending to a client, use
+`answer_slots` instead. Each entry has a stable `slot` ID that matches the
+answer boxes returned by `QuizGenerator.answer_layout.answer_layouts_for_exam`:
+
+```python
+{"slot": "a0", "label": "VPN", "unit": "", "answer_type": "Hex",
+ "kind": "fill_in_multiple_blanks_question", "correct": True,
+ "display": "0x1F", "accepted": ["11111", "0b11111", "1F", "0x1F", "31"]}
+```
+
+To find where each answer was written, pass the seeds from an exam copy's QR
+codes to `answer_layouts_for_exam`. It returns each answer's box within the
+question region together with the fields above. See "Answer positions" in
+`yaml_config_guide.md`.
+
 ### Answer Object Types
 
 Common answer object types and their attributes:

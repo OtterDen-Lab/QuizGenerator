@@ -231,3 +231,41 @@ replay YAML and PDF together: regenerating queries the current layout.
 
 Layout checks: `python -m unittest discover -s tests -p test_page_allocations.py`
 (Typst is required for geometry checks).
+
+### Answer positions
+
+Answer positions are **not** stored in the replay YAML. They depend on the seed
+(prompt length, table size, which cell is left blank), so they are computed on
+demand from an exam copy's question seeds, which are decoded from its QR codes:
+
+```python
+from QuizGenerator.answer_layout import answer_layouts_for_exam
+
+layouts = answer_layouts_for_exam(
+  [{"question_id": "6db0c15d7c02", "seed": 1390851128, "question_number": 1}, ...],
+  yaml_path="quiz_replay.yaml",
+  blank_png=True,      # optional: image of each question as printed, before answering
+)
+# layouts[i]["answers"] -> [{"box": {left, top, right, bottom}, "slot": "a0",
+#                            "display": "0x1F", "accepted": [...], ...}, ...]
+```
+
+Each answer has a slot ID (`a0`, `a1`, ...; matrix cells are `a<n>.<row>.<col>`)
+in the order the question collects its answers. Regeneration results use the
+same IDs in `answer_slots`. Boxes are fractions of the question's region (the
+same crop as `scan_layout` `regions[0]`), measured from its top-left corner.
+Pass `absolute=True` for page fractions. Each box is the printed answer line
+(one text line tall), so pad it for handwriting. The blank PNG is exactly the
+region crop. QR codes appear as blank squares.
+
+All requested questions are laid out in a single Typst run, so request a whole
+exam copy (or several) at once and cache the results. About 120 questions take
+roughly 12s, mostly question generation. Results are exact as long as the
+question definitions and layout settings are unchanged since printing. Region
+sizes come from `scan_layout`; without it a non-first page is assumed. Only
+`questions_per_page` questions are supported.
+
+```bash
+python -m QuizGenerator.answer_layout --yaml quiz_replay.yaml --seeds seeds.json \
+  --output layouts.json --png-dir blanks/
+```

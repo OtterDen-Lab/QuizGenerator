@@ -625,8 +625,20 @@ class Document(Container):
       bottom: (position.y - inset + height) / page.height,
     )) <scan-layout>]
   }
+  // Answer blanks report their bounds so graders know where each answer was written.
+  #let scan-answer-slot(slot, width, height) = context {
+    let position = here().position()
+    [#metadata((kind: "answer_slot", slot: slot,
+      number: question_num.get().first(), page: position.page,
+      left: position.x / page.width,
+      top: position.y / page.height,
+      right: (position.x + width) / page.width,
+      bottom: (position.y + height) / page.height,
+    )) <scan-layout>]
+  }
   #let scan-qr(qr_code, question_name, question_id) = {
-    let graphic = image(qr_code, width: 2cm, format: "svg")
+    // A blank box of the same size keeps the layout identical when a real QR code is not available.
+    let graphic = if qr_code == "placeholder" { box(width: 2cm, height: 2cm) } else { image(qr_code, width: 2cm, format: "svg") }
     context {
       let size = measure(graphic)
       box[#scan-region("qr", question_name, size.width, size.height, question_id: question_id)#graphic]
@@ -770,8 +782,9 @@ class Document(Container):
   }
 
   // Fill-in line for inline answer blanks (tables, etc.)
-  #let fillline(width: 5cm, height: 1.2em, stroke: 0.5pt) = {
+  #let fillline(width: 5cm, height: 1.2em, stroke: 0.5pt, slot: none) = {
     box(width: width, height: height, baseline: 0.25em)[
+      #if slot != none { place(top + left, layout(size => scan-answer-slot(slot, size.width, size.height))) }
       #align(bottom + left)[
         #line(length: 100%, stroke: stroke)
       ]
@@ -1022,7 +1035,10 @@ class Question(Container):
     embed_images = kwargs.get("embed_images_typst")
     qr_param = ""
     reserve_param = ""
-    if self.question_number is not None:
+    if self.question_number is not None and kwargs.get("qr_placeholder"):
+      # Same-size blank square: identical layout without encrypting or writing QR files.
+      qr_param = 'qr_code: "placeholder"'
+    elif self.question_number is not None:
       try:
         
         # Build extra_data dict with regeneration metadata if available
@@ -3028,6 +3044,9 @@ class Answer(Leaf):
 
     # Data fields
     self.key = str(uuid.uuid4())
+    # Stable per-instance identifier (e.g. "a0"), assigned by assign_answer_slots().
+    # Unlike ``key`` it is reproducible from the question and seed.
+    self.slot_id = None
     self.value = value
     self.kind = kind if kind is not None else Answer.CanvasAnswerKind.BLANK
     self.variable_kind = variable_kind if variable_kind is not None else Answer.VariableKind.STR
@@ -3199,11 +3218,12 @@ class Answer(Leaf):
     """Render answer blank as an underlined space in Typst."""
     in_table = kwargs.get("in_table")
     is_answer_block = kwargs.get("is_answer_block", False)
+    slot_param = f", slot: {json.dumps(self.slot_id)}" if self.slot_id else ""
     if in_table and not is_answer_block:
-      blank = "#fillline(width: 100%)"
+      blank = f"#fillline(width: 100%{slot_param})"
     else:
       blank_width = min(max(self.blank_length * 0.75, 3.0), 12.0)
-      blank = f"#fillline(width: {blank_width}cm)"
+      blank = f"#fillline(width: {blank_width}cm{slot_param})"
 
     show_label = (
       not in_table
@@ -3380,6 +3400,22 @@ class Answer(Leaf):
     return [', '.join(l)] + ([', '.join(l)] if remove_space else [])
   
 
+def assign_answer_slots(answers: list[Answer]) -> None:
+  """Give answers stable IDs ("a0", "a1", ...) in their deterministic collection order.
+
+  Compound answers (matrices) also label their cells as "a<index>.<row>.<col>",
+  because each cell is a separate blank on the page.
+  """
+  for index, answer in enumerate(answers):
+    answer.slot_id = f"a{index}"
+    for row_index, row in enumerate(getattr(answer, "data", None) or []):
+      if not isinstance(row, (list, tuple)):
+        continue
+      for col_index, cell in enumerate(row):
+        if isinstance(cell, Answer):
+          cell.slot_id = f"a{index}.{row_index}.{col_index}"
+
+
 class MatchingAnswer(Answer):
   """
   Canvas matching answer row.
@@ -3524,9 +3560,12 @@ class MatchingBlock(Container):
     if not self.pairs:
       return ""
     lines: list[str] = []
-    for left, _ in self.pairs:
+    answers = [element for element in self.elements if isinstance(element, MatchingAnswer)]
+    for index, (left, _) in enumerate(self.pairs):
       safe_left = str(left).replace("\n", " ")
-      lines.append(f"- {safe_left} -> ______")
+      slot_id = answers[index].slot_id if index < len(answers) else None
+      slot_param = f", slot: {json.dumps(slot_id)}" if slot_id else ""
+      lines.append(f"- {safe_left} -> #fillline(width: 3cm{slot_param})")
     options = self._options_for_display()
     if options:
       lines.append("")

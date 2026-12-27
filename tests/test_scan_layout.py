@@ -40,3 +40,15 @@ class SharedScanLayoutTests(unittest.TestCase):
                     [{"question_id": "first"}, {"question_id": "first"}]):
       with self.assertRaises(ValueError):
         attach_shared_scan_layout(entries, {"questions": [question()]})
+
+
+class AnswerSlotMarkerTests(unittest.TestCase):
+  def test_answer_slot_markers_are_not_stored(self):
+    from QuizGenerator.generation.scan_layout import collect_scan_layout
+    region = {"kind": "answer", "name": "Q", "question_id": "q", "number": 1, "page": 1,
+              "left": 0.1, "top": 0.2, "right": 0.9, "bottom": 0.6}
+    marker = {"kind": "answer_slot", "slot": "a0", "number": 1, "page": 1,
+              "left": 0.5, "top": 0.4, "right": 0.9, "bottom": 0.5}
+    (question,) = collect_scan_layout([{"value": region}, {"value": marker}])["questions"]
+    self.assertEqual(len(question["regions"]), 1)
+    self.assertNotIn("answer_slots", question)

@@ -62,6 +62,7 @@ except ImportError:
   pass
 
 from QuizGenerator import enable_debug_logging, is_debug_enabled
+from QuizGenerator.answer_layout import describe_answers
 
 # Quiz generator imports (always available)
 from QuizGenerator.generation.qrcode_generator import QuestionQRCode
@@ -323,6 +324,10 @@ def regenerate_from_yaml_metadata(
       yaml_path/yaml_text/yaml_docs: YAML source defining the questions
       image_mode: "inline", "upload", or "none" for HTML image handling
       upload_func: Optional upload function used when image_mode="upload"
+
+  The result's ``answer_slots`` lists each answer's slot ID, expected value and
+  accepted variants. For where each answer was printed, use
+  QuizGenerator.answer_layout.answer_layouts_for_exam.
   """
   docs = _load_yaml_docs(yaml_path=yaml_path, yaml_text=yaml_text, yaml_docs=yaml_docs)
   quizzes = _load_quizzes_for_question_id(
@@ -386,6 +391,7 @@ def regenerate_from_yaml_metadata(
       "data": canvas_answers
     },
     "answer_objects": instance.answers,
+    "answer_slots": describe_answers(instance.answers),
     "answer_key_html": question_html,
     "explanation_markdown": explanation_markdown,
     "explanation_html": explanation_html
@@ -519,6 +525,7 @@ def regenerate_question_answer(
 
     # Also store the raw answer objects for easier access
     result['answer_objects'] = instance.answers
+    result['answer_slots'] = describe_answers(instance.answers)
 
     resolved_upload_func = _resolve_upload_func(image_mode, upload_func)
 
@@ -726,6 +733,7 @@ def regenerate_from_metadata(
         "data": canvas_answers
       },
       "answer_objects": instance.answers,
+      "answer_slots": describe_answers(instance.answers),
       "answer_key_html": question_html,
       "explanation_markdown": explanation_markdown,
       "explanation_html": explanation_html
@@ -889,6 +897,7 @@ def _cli(
         "version": result.get("version"),
         "answers": result["answers"],
         "answer_objects": result["answer_objects"],
+        "answer_slots": result.get("answer_slots"),
         "answer_key_html": result["answer_key_html"],
         "explanation_markdown": result.get("explanation_markdown"),
         "explanation_html": result.get("explanation_html")
